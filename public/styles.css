@@ -2061,11 +2061,29 @@ body.modal-lock .prospect-workspace { pointer-events: none; }
   margin-top: 4px;
 }
 .message-compose {
+  position: relative;
   border-top: 1px solid var(--line);
   padding: 9px 10px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
+}
+.message-image-drop-hint {
+  position: absolute;
+  inset: 6px;
+  z-index: 8;
+  display: none;
+  place-items: center;
+  border: 3px dashed #1493a8;
+  border-radius: 12px;
+  background: rgba(232, 250, 253, 0.96);
+  color: #075d6d;
+  font-size: 18px;
+  font-weight: 800;
+  pointer-events: none;
+}
+.message-compose.message-image-drag-active .message-image-drop-hint {
+  display: grid;
 }
 .message-tools {
   grid-column: 1 / -1;

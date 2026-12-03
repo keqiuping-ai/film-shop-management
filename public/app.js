@@ -111,6 +111,7 @@ let internalMessageRefreshPromise = null;
 let messageTimeZoneTimer = null;
 let sidebarTimeZoneTimer = null;
 let internalMessagePendingImage = null;
+let internalMessageDragDepth = 0;
 // Attachments upload without holding the message window open. Queue entries
 // stay separate from the server snapshot so realtime refreshes cannot make an
 // in-flight upload disappear.
@@ -1169,6 +1170,13 @@ async function sync(options = {}) {
     const nextState = applyInternalMessageTombstones(body.data);
     const visibleMessagesBeforeSync = messageThreadMessagesForState(state, messageUserAtStart);
     const visibleMessagesAfterSync = messageThreadMessagesForState(nextState, messageUserAtStart);
+    const latestVisibleMessageBeforeSync = visibleMessagesBeforeSync.at(-1);
+    const latestVisibleMessageAfterSync = visibleMessagesAfterSync.at(-1);
+    const receivedNewVisibleMessageDuringSync = Boolean(
+      visibleMessagesAfterSync.length > visibleMessagesBeforeSync.length
+      && String(latestVisibleMessageAfterSync?.id || latestVisibleMessageAfterSync?.clientRequestId || '')
+        !== String(latestVisibleMessageBeforeSync?.id || latestVisibleMessageBeforeSync?.clientRequestId || '')
+    );
     const retainedVisibleMessageSnapshot = Boolean(
       internalMessageModalOpen
       && visibleMessagesBeforeSync.length
@@ -1221,14 +1229,14 @@ async function sync(options = {}) {
     startPersistentAlertChecks();
     startAiBossReminderLoop();
     if (sameMessageContext && !internalMessageInputActive()) {
-      renderMessageModal();
+      renderMessageModal(undefined, { forceLatest: receivedNewVisibleMessageDuringSync });
       const refreshedInternalInput = document.getElementById('messageText');
       if (refreshedInternalInput) refreshedInternalInput.value = liveInternalMessageDraft;
       if (refreshedInternalInput && (liveInternalMessageHadFocus || internalMessageHadFocus)) refreshedInternalInput.focus();
       setTimeout(() => {
         const refreshedThread = document.getElementById('messageThread');
         if (!refreshedThread) return;
-        if (internalThreadNearBottom) refreshedThread.scrollTop = refreshedThread.scrollHeight;
+        if (receivedNewVisibleMessageDuringSync || internalThreadNearBottom) refreshedThread.scrollTop = refreshedThread.scrollHeight;
         else restoreMessageThreadScrollAnchor(refreshedThread, internalThreadScrollAnchor, internalThreadScrollTop);
       }, 0);
       markMessagesRead(activeMessageUserId);
@@ -2122,6 +2130,14 @@ async function refreshInternalMessages() {
         : null;
       const visibleMessagesBeforeRefresh = messageThreadMessagesForState(state, threadId);
       const visibleMessagesAfterRefresh = messageThreadMessagesForState({ messages: incomingMessages || [] }, threadId);
+      const latestVisibleMessageBeforeRefresh = visibleMessagesBeforeRefresh.at(-1);
+      const latestVisibleMessageAfterRefresh = visibleMessagesAfterRefresh.at(-1);
+      const receivedNewVisibleMessage = Boolean(
+        incomingMessages
+        && visibleMessagesAfterRefresh.length > visibleMessagesBeforeRefresh.length
+        && String(latestVisibleMessageAfterRefresh?.id || latestVisibleMessageAfterRefresh?.clientRequestId || '')
+          !== String(latestVisibleMessageBeforeRefresh?.id || latestVisibleMessageBeforeRefresh?.clientRequestId || '')
+      );
       // A transient empty response must never erase a thread that is already on
       // screen. Keep the durable local snapshot and let the next poll reconcile.
       if (incomingMessages && !(visibleMessagesBeforeRefresh.length && !visibleMessagesAfterRefresh.length)) {
@@ -2131,7 +2147,7 @@ async function refreshInternalMessages() {
         state.messageUsers = result.users;
       }
       if (document.getElementById('modal')?.classList.contains('message-modal-open') && !internalMessageInputActive()) {
-        renderMessageModal();
+        renderMessageModal(undefined, { forceLatest: receivedNewVisibleMessage });
       }
       updateMessageBadge();
     } catch (error) {
@@ -2354,7 +2370,12 @@ function messageModalHtml(users) {
         ${thread.length ? thread.map(messageBubbleHtml).join('') : `<div class="note">${lang === 'zh' ? '还没有留言。' : 'No messages yet.'}</div>`}
         <div class="message-thread-latest" id="messageThreadLatest" aria-hidden="true"></div>
       </div>
-      <div class="message-compose">
+      <div class="message-compose"
+        ondragenter="handleInternalMessageDragEnter(event)"
+        ondragover="handleInternalMessageDragOver(event)"
+        ondragleave="handleInternalMessageDragLeave(event)"
+        ondrop="handleInternalMessageDrop(event)">
+        <div class="message-image-drop-hint" aria-hidden="true">${lang === 'zh' ? '松开鼠标，把照片放进聊天' : 'Drop the image into this chat'}</div>
         <div class="message-tools">
           <button class="btn" onclick="document.getElementById('messageImageInput').click()">${lang === 'zh' ? '图片' : 'Image'}</button>
           <button class="btn" onclick="document.getElementById('messageVideoInput').click()">${lang === 'zh' ? '视频' : 'Video'}</button>
@@ -2374,7 +2395,7 @@ function messageModalHtml(users) {
           oncompositionstart="internalMessageComposing=true"
           oncompositionend="internalMessageComposing=false; saveInternalMessageDraft(this.value)"
           onpaste="handleInternalMessagePaste(event)"
-          placeholder="${lang === 'zh' ? '输入留言内容，可直接粘贴照片...' : 'Type a message or paste an image...'}"></textarea>
+          placeholder="${lang === 'zh' ? '输入留言内容，可粘贴或拖入照片...' : 'Type a message, paste or drag in an image...'}"></textarea>
         <button class="btn primary" onclick="sendInternalMessage()">${lang === 'zh' ? '发送' : 'Send'}</button>
       </div>
     </div>
@@ -2457,14 +2478,23 @@ async function handleInternalMessagePaste(event) {
   const pastedImage = imageItem.getAsFile();
   if (!pastedImage) return;
   event.preventDefault();
-  if (pastedImage.size > MAX_CLOUD_IMAGE_BYTES) {
-    alert(lang === 'zh' ? '粘贴的原图不能超过20MB。' : 'The pasted image must be 20MB or smaller.');
+  await stageInternalMessageImage(pastedImage, 'paste');
+}
+
+async function stageInternalMessageImage(sourceImage, source = 'drop') {
+  if (!sourceImage || !String(sourceImage.type || '').startsWith('image/')) {
+    alert(lang === 'zh' ? '这里只能拖入照片。' : 'Only image files can be dropped here.');
+    return;
+  }
+  if (sourceImage.size > MAX_CLOUD_IMAGE_BYTES) {
+    alert(lang === 'zh' ? '原图不能超过20MB。' : 'The image must be 20MB or smaller.');
     return;
   }
   try {
-    const extension = String(pastedImage.type || '').split('/')[1]?.replace('jpeg', 'jpg') || 'png';
-    const namedImage = new File([pastedImage], `pasted-image-${Date.now()}.${extension}`, {
-      type: pastedImage.type || 'image/png',
+    const extension = String(sourceImage.type || '').split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+    const fallbackName = `${source === 'paste' ? 'pasted' : 'dropped'}-image-${Date.now()}.${extension}`;
+    const namedImage = new File([sourceImage], sourceImage.name || fallbackName, {
+      type: sourceImage.type || 'image/png',
       lastModified: Date.now()
     });
     const optimizedImage = await optimizeProspectImage(namedImage);
@@ -2479,8 +2509,45 @@ async function handleInternalMessagePaste(event) {
     };
     refreshInternalMessagePendingImage();
   } catch (err) {
-    alert(err.message || (lang === 'zh' ? '无法读取粘贴的照片。' : 'Could not read the pasted image.'));
+    alert(err.message || (lang === 'zh' ? '无法读取这张照片。' : 'Could not read this image.'));
   }
+}
+
+function internalMessageDragHasFiles(event) {
+  return Array.from(event.dataTransfer?.types || []).includes('Files');
+}
+
+function setInternalMessageDropActive(active) {
+  document.querySelector('.message-compose')?.classList.toggle('message-image-drag-active', Boolean(active));
+}
+
+function handleInternalMessageDragEnter(event) {
+  if (!internalMessageDragHasFiles(event)) return;
+  event.preventDefault();
+  internalMessageDragDepth += 1;
+  setInternalMessageDropActive(true);
+}
+
+function handleInternalMessageDragOver(event) {
+  if (!internalMessageDragHasFiles(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  setInternalMessageDropActive(true);
+}
+
+function handleInternalMessageDragLeave(event) {
+  if (!internalMessageDragHasFiles(event)) return;
+  event.preventDefault();
+  internalMessageDragDepth = Math.max(0, internalMessageDragDepth - 1);
+  if (!internalMessageDragDepth) setInternalMessageDropActive(false);
+}
+
+async function handleInternalMessageDrop(event) {
+  event.preventDefault();
+  internalMessageDragDepth = 0;
+  setInternalMessageDropActive(false);
+  const image = Array.from(event.dataTransfer?.files || []).find(file => String(file.type || '').startsWith('image/'));
+  await stageInternalMessageImage(image, 'drop');
 }
 
 window.getQuadCallContext = () => ({ user, state });

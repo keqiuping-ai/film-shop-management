@@ -39,6 +39,7 @@ async function stopServer() {
 
 async function run() {
   const appSource = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
+  const stylesSource = fs.readFileSync(path.join(root, 'public', 'styles.css'), 'utf8');
   const mobileSource = fs.readFileSync(path.join(root, 'public', 'mobile.js'), 'utf8');
   const mobileHtml = fs.readFileSync(path.join(root, 'public', 'mobile.html'), 'utf8');
   const indexSource = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
@@ -58,14 +59,18 @@ async function run() {
   assert.match(appSource, /internalMessageSendQueue\.set\(pendingId, pendingMessage\)/, 'Text must be rendered optimistically before the request finishes');
   assert.match(appSource, /正在发送…/, 'Pending text must show a visible sending status');
   assert.match(appSource, /visibleMessagesBeforeRefresh\.length && !visibleMessagesAfterRefresh\.length/, 'Transient empty refreshes must preserve a visible thread');
+  assert.match(appSource, /receivedNewVisibleMessage[\s\S]*forceLatest: receivedNewVisibleMessage/, 'A newly received message must move the open thread to the latest message');
+  assert.match(appSource, /ondrop="handleInternalMessageDrop\(event\)"/, 'Desktop chat must accept dropped images');
+  assert.match(appSource, /async function stageInternalMessageImage/, 'Pasted and dropped images must share the same validated staging path');
+  assert.match(stylesSource, /message-compose\.message-image-drag-active \.message-image-drop-hint/, 'Dragging an image must show a visible drop target');
   assert.match(appSource, /visibleMessagesBeforeRead\.length && !visibleMessagesAfterRead\.length/, 'A transient empty read response must preserve a visible thread');
   assert.match(appSource, /internalMessageDraftStorageKey/, 'Each conversation must retain its own local text draft');
   assert.match(appSource, /oninput="saveInternalMessageDraft\(this\.value\)"/, 'Typing must persist the draft before a background refresh can rebuild the composer');
   assert.match(appSource, /const deletedInternalMessageIds = new Set\(\)/, 'Deleted messages must retain a local tombstone against stale refresh responses');
   assert.match(appSource, /applyInternalMessageTombstones/, 'Every message snapshot must remove locally deleted ids');
   assert.match(serverSource, /DELETE is intentionally idempotent/, 'Repeated deletes must return current state without a false not-found error');
-  assert(indexSource.includes('/app.js?v=174'), 'Desktop app asset marker must match the current release');
-  assert(indexSource.includes('/styles.css?v=117'), 'Desktop stylesheet marker must match the current release');
+  assert(indexSource.includes('/app.js?v=180'), 'Desktop app asset marker must match the current release');
+  assert(indexSource.includes('/styles.css?v=122'), 'Desktop stylesheet marker must match the current release');
   assert.match(mobileSource, /const mobileMessageSendQueue = new Map\(\)/, 'Mobile text sends must survive bootstrap replacement');
   assert.match(mobileSource, /mobileMessageSendQueue\.set\(pendingId/, 'Mobile text must render optimistically');
   assert.match(mobileSource, /正在发送…/, 'Mobile pending text must show sending status');
@@ -73,8 +78,8 @@ async function run() {
   assert.match(mobileSource, /const sentState = await api\('\/api\/messages'/, 'Mobile attachment sends must render the durable POST response instead of replacing it with another bootstrap request');
   assert.match(mobileSource, /showMobileVoiceFeedback\(queued\.kind === 'image' \? t\('imageSent'\)/, 'Mobile image sends must show a visible success confirmation');
   assert.match(mobileSource, /file input's change event counts as active editing[\s\S]*lastUserInputAt = 0;[\s\S]*render\(\{ preserveActiveInput: false \}\)/, 'Selecting a file must not suppress the optimistic or confirmed image render');
-  assert(mobileHtml.includes('/mobile.js?v=89-chinese-service-shops'), 'Mobile app asset marker must be bumped');
-  assert(serviceWorker.includes('film-shop-chinese-service-shops-20261114'), 'Service worker cache must be bumped');
+  assert(mobileHtml.includes('/mobile.js?v=90-connectivity'), 'Mobile app asset marker must match the current release');
+  assert(serviceWorker.includes('quad-global-management-20261119'), 'Service worker cache must match the current release');
   assert.match(appSource, /function capturePageContinuityState\(\)/, 'Desktop refreshes must capture page and nested-scroll positions');
   assert.match(appSource, /function restorePageContinuityState\(snapshot\)/, 'Desktop refreshes must restore page and nested-scroll positions');
   assert.match(appSource, /const unchangedBackgroundRefresh = Boolean\(/, 'Unchanged background refreshes must not rebuild the current page');
