@@ -69,7 +69,7 @@ async function run() {
   assert.match(appSource, /const deletedInternalMessageIds = new Set\(\)/, 'Deleted messages must retain a local tombstone against stale refresh responses');
   assert.match(appSource, /applyInternalMessageTombstones/, 'Every message snapshot must remove locally deleted ids');
   assert.match(serverSource, /DELETE is intentionally idempotent/, 'Repeated deletes must return current state without a false not-found error');
-  assert(indexSource.includes('/app.js?v=180'), 'Desktop app asset marker must match the current release');
+  assert(indexSource.includes('/app.js?v=181'), 'Desktop app asset marker must match the current release');
   assert(indexSource.includes('/styles.css?v=122'), 'Desktop stylesheet marker must match the current release');
   assert.match(mobileSource, /const mobileMessageSendQueue = new Map\(\)/, 'Mobile text sends must survive bootstrap replacement');
   assert.match(mobileSource, /mobileMessageSendQueue\.set\(pendingId/, 'Mobile text must render optimistically');
@@ -78,7 +78,7 @@ async function run() {
   assert.match(mobileSource, /const sentState = await api\('\/api\/messages'/, 'Mobile attachment sends must render the durable POST response instead of replacing it with another bootstrap request');
   assert.match(mobileSource, /showMobileVoiceFeedback\(queued\.kind === 'image' \? t\('imageSent'\)/, 'Mobile image sends must show a visible success confirmation');
   assert.match(mobileSource, /file input's change event counts as active editing[\s\S]*lastUserInputAt = 0;[\s\S]*render\(\{ preserveActiveInput: false \}\)/, 'Selecting a file must not suppress the optimistic or confirmed image render');
-  assert(mobileHtml.includes('/mobile.js?v=90-connectivity'), 'Mobile app asset marker must match the current release');
+  assert(mobileHtml.includes('/mobile.js?v=91-website-owner'), 'Mobile app asset marker must match the current release');
   assert(serviceWorker.includes('quad-global-management-20261119'), 'Service worker cache must match the current release');
   assert.match(appSource, /function capturePageContinuityState\(\)/, 'Desktop refreshes must capture page and nested-scroll positions');
   assert.match(appSource, /function restorePageContinuityState\(snapshot\)/, 'Desktop refreshes must restore page and nested-scroll positions');

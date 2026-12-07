@@ -680,6 +680,7 @@ function scheduleActiveConversationRead() {
 
 function renderAuth() {
   const loggedIn = Boolean(user && state);
+  window.WebsiteStaff?.updateAccess?.();
   document.getElementById('login').classList.toggle('hidden', loggedIn);
   document.getElementById('app').classList.toggle('hidden', !loggedIn);
   if (!loggedIn) return;

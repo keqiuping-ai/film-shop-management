@@ -8,6 +8,8 @@
   const incomingTranslations = new Map();
   const replyTranslations = new Map();
   let replyTranslationBusy = false;
+  let inboxRevision = 0;
+  let deleting = false;
   const esc = (s) =>
     String(s || "").replace(
       /[&<>"']/g,
@@ -21,6 +23,7 @@
         })[c],
     );
   const auth = () => localStorage.getItem("filmShopCloud.token") || "";
+  const canAccess = () => Boolean(auth()) && window.getQuadCallContext?.().user?.role === "owner";
   const storageKey = () => "quad.website-seen." + auth().slice(-20);
   const unread = (r) =>
     r.messages.filter(
@@ -40,17 +43,20 @@
     );
     return /[^\p{Script=Han}\P{L}]/u.test(probe);
   };
-  async function request(body, path = "/api/website-messages") {
+  async function request(body, path = "/api/website-messages", method = body ? "POST" : "GET") {
+    const token = auth();
+    if (!canAccess()) throw Error("只有老板账号可以管理网站客户留言");
     const r = await fetch(path, {
-      method: body ? "POST" : "GET",
+      method,
       headers: {
-        Authorization: "Bearer " + auth(),
+        Authorization: "Bearer " + token,
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       cache: "no-store",
     });
     const data = await r.json();
+    if (token !== auth() || !canAccess()) throw Error("登录状态已变更");
     if (!r.ok) throw Error(data.error || "Unable to load messages");
     return data;
   }
@@ -159,6 +165,9 @@
         }),
     );
     const r = rows.find((r) => r.id === active);
+    panel.querySelector("[data-delete]").hidden = !r;
+    panel.querySelector("[data-delete]").disabled = deleting;
+    panel.querySelector("[data-form]").hidden = !r;
     panel.querySelector("[data-title]").textContent = r
       ? r.name + " · " + r.contact
       : "请选择客户会话";
@@ -193,14 +202,18 @@
     badge();
   }
   async function refresh() {
-    if (!auth() || loading || document.hidden) return;
+    if (!canAccess() || loading || deleting || document.hidden) return;
     loading = true;
+    const revision = inboxRevision;
     try {
       seen = JSON.parse(localStorage.getItem(storageKey()) || "{}");
       const before = rows.reduce((n, r) => n + unread(r), 0);
-      rows = await request();
+      const incoming = await request();
+      if (revision !== inboxRevision || deleting) return;
+      rows = incoming;
       if (!rows.some((row) => row.id === active)) {
         active = (rows.find((row) => unread(row)) || rows[0])?.id || "";
+        syncSelectedDraft(document.getElementById("websiteStaffPanel"));
       }
       const count = rows.reduce((n, r) => n + unread(r), 0);
       badge();
@@ -234,8 +247,13 @@
       loading = false;
     }
   }
+  function syncSelectedDraft(panel) {
+    if (!panel) return;
+    panel.querySelector("[data-text]").value = drafts.get(active) || "";
+    panel.querySelector("[data-email-form]").hidden = true;
+  }
   function open() {
-    if (document.getElementById("websiteStaffPanel")) return;
+    if (!canAccess() || document.getElementById("websiteStaffPanel")) return;
     document.getElementById("websiteStaffNotice")?.remove();
     document.getElementById("websiteStaffLaunch").style.background = "#e4f4f6";
     active =
@@ -248,7 +266,7 @@
     p.id = "websiteStaffPanel";
     p.style =
       "position:fixed;inset:5vh 3vw;z-index:10020;background:#f7fafb;color:#17212b;border:1px solid #cddde2;border-radius:14px;padding:18px;box-shadow:0 5px 30px #0005;display:flex;flex-direction:column;font:16px system-ui";
-    p.innerHTML = `<header style="display:flex;justify-content:space-between"><strong>网站客户留言 · 所有员工可查看和回复</strong><button class="btn" data-close>关闭 ×</button></header><div class="website-staff-layout"><div data-list class="website-staff-list"></div><div class="website-staff-conversation"><div class="website-customer-head"><b data-title></b><button class="btn website-email-toggle" type="button" data-email-toggle hidden>✉️ 发邮件</button></div><form data-email-form class="website-email-form" hidden><div><strong>直接发送邮件</strong><small>收件人：<span data-email-to></span></small></div><label>主题<input data-email-subject maxlength="200" required placeholder="请输入邮件主题"></label><label>正文<textarea data-email-text maxlength="8000" required rows="5" placeholder="请输入邮件正文…"></textarea></label><div class="website-email-actions"><span data-email-status role="status"></span><button class="btn" type="button" data-email-cancel>取消</button><button class="btn primary" type="submit" data-email-send>发送邮件</button></div></form><div data-history class="website-staff-history" aria-live="polite"></div><form data-form class="website-staff-form"><div data-translation-preview class="website-reply-translation" hidden></div><div class="website-staff-translate-row"><button class="btn" type="button" data-translate-reply>🌐 中英AI翻译</button><span data-status role="status"></span></div><textarea data-text maxlength="4000" required rows="3" placeholder="可以先输入中文，翻译成英文后再发送…"></textarea><div data-language-warning class="website-language-warning" role="alert" hidden></div><button class="btn primary" data-send type="submit">发送回复</button></form></div></div>`;
+    p.innerHTML = `<header style="display:flex;justify-content:space-between"><strong>网站客户留言 · 仅老板可见</strong><button class="btn" data-close>关闭 ×</button></header><div class="website-staff-layout"><div data-list class="website-staff-list"></div><div class="website-staff-conversation"><div class="website-customer-head"><b data-title style="overflow-wrap:anywhere"></b><div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px"><button class="btn website-email-toggle" type="button" data-email-toggle hidden>✉️ 发邮件</button><button class="btn danger" type="button" data-delete hidden>删除会话</button></div></div><form data-email-form class="website-email-form" hidden><div><strong>直接发送邮件</strong><small>收件人：<span data-email-to></span></small></div><label>主题<input data-email-subject maxlength="200" required placeholder="请输入邮件主题"></label><label>正文<textarea data-email-text maxlength="8000" required rows="5" placeholder="请输入邮件正文…"></textarea></label><div class="website-email-actions"><span data-email-status role="status"></span><button class="btn" type="button" data-email-cancel>取消</button><button class="btn primary" type="submit" data-email-send>发送邮件</button></div></form><div data-history class="website-staff-history" aria-live="polite"></div><form data-form class="website-staff-form"><div data-translation-preview class="website-reply-translation" hidden></div><div class="website-staff-translate-row"><button class="btn" type="button" data-translate-reply>🌐 中英AI翻译</button><span data-status role="status"></span></div><textarea data-text maxlength="4000" required rows="3" placeholder="可以先输入中文，翻译成英文后再发送…"></textarea><div data-language-warning class="website-language-warning" role="alert" hidden></div><button class="btn primary" data-send type="submit">发送回复</button></form></div></div>`;
     document.body.append(p);
     p.querySelector("[data-close]").onclick = () => p.remove();
     const emailForm = p.querySelector("[data-email-form]");
@@ -304,6 +322,35 @@
       }
     };
     const replyInput = p.querySelector("[data-text]");
+    syncSelectedDraft(p);
+    p.querySelector("[data-delete]").onclick = async () => {
+      const row = rows.find((item) => item.id === active);
+      if (!row || deleting || !confirm(`从网站留言列表删除「${row.name}」的整段会话？客户再次留言时会重新显示。`)) return;
+      deleting = true;
+      inboxRevision++;
+      p.querySelector("[data-delete]").disabled = true;
+      try {
+        await request(null, `/api/website-messages/${encodeURIComponent(row.id)}`, "DELETE");
+        rows = rows.filter((item) => item.id !== row.id);
+        drafts.delete(row.id);
+        emailDrafts.delete(row.id);
+        replyTranslations.delete(row.id);
+        for (const message of row.messages) incomingTranslations.delete(message.id);
+        delete seen[row.id];
+        localStorage.setItem(storageKey(), JSON.stringify(seen));
+        if (active === row.id) {
+          active = rows[0]?.id || "";
+          syncSelectedDraft(document.getElementById("websiteStaffPanel"));
+        }
+      } catch (error) {
+        alert(error.message);
+      } finally {
+        deleting = false;
+        badge();
+        draw();
+        void refresh();
+      }
+    };
     replyInput.addEventListener("input", () => {
       drafts.set(active, replyInput.value);
       const translated = replyTranslations.get(active);
@@ -350,7 +397,7 @@
     p.querySelector("[data-form]").onsubmit = async (e) => {
       e.preventDefault();
       const input = p.querySelector("[data-text]"),
-        button = p.querySelector("[type=submit]"),
+        button = p.querySelector("[data-send]"),
         status = p.querySelector("[data-status]");
       if (!active || !input.value.trim()) return;
       if (containsChinese(input.value)) {
@@ -389,9 +436,24 @@
   launch.hidden = true;
   launch.onclick = open;
   document.body.append(launch);
-  window.WebsiteStaff = { open };
+  function updateAccess() {
+    launch.hidden = !canAccess();
+    if (!launch.hidden) return;
+    document.getElementById("websiteStaffPanel")?.remove();
+    document.getElementById("websiteStaffNotice")?.remove();
+    rows = [];
+    active = "";
+    seen = {};
+    drafts.clear();
+    emailDrafts.clear();
+    incomingTranslations.clear();
+    replyTranslations.clear();
+    badge();
+  }
+  window.WebsiteStaff = { open, updateAccess };
+  updateAccess();
   setInterval(() => {
-    launch.hidden = !auth();
+    updateAccess();
     refresh();
   }, 3000);
 })();

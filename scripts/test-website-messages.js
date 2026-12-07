@@ -1,8 +1,12 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const create = require("../lib/website-messages");
-test("guest isolation, staff access, persistence, validation and retry deduplication", async () => {
-  let db = { users: [{ id: "staff", active: true }] },
+test("guest isolation, owner-only inbox access, deletion, and retry deduplication", async () => {
+  let db = { users: [
+    { id: "owner", role: "owner", active: true },
+    { id: "manager", role: "manager", active: true },
+    { id: "sales", role: "sales", active: true },
+  ] },
     writes = 0,
     events = 0,
     incomingTranslationCalls = 0,
@@ -15,7 +19,10 @@ test("guest isolation, staff access, persistence, validation and retry deduplica
     },
     readBody: async (req) => req.body,
     send: (res, status, body) => Object.assign(res, { status, body }),
-    notifyDataChanged: () => events++,
+    notifyDataChanged: (_action, _id, targets) => {
+      assert.deepEqual(targets, ["owner"]);
+      events++;
+    },
     translateIncoming: async (text) => {
       incomingTranslationCalls++;
       return { text: `中文译文：${text}` };
@@ -79,7 +86,17 @@ test("guest isolation, staff access, persistence, validation and retry deduplica
     (await call("/api/website-chat", "POST", { text: "hack" }, "wrong")).status,
     404,
   );
-  const staff = { id: "staff", name: "Sales" };
+  const staff = { id: "owner", name: "Owner" };
+  for (const id of ["manager", "sales"]) {
+    const nonOwner = { id, role: "owner" };
+    for (const [method, suffix] of [
+      ["GET", ""], ["POST", ""], ["POST", "/send-email"],
+      ["POST", "/translate-message"], ["POST", "/translate-reply"],
+      ["DELETE", `/${a.body.id}`],
+    ]) {
+      assert.equal((await call("/api/website-messages" + suffix, method, { id: a.body.id }, "", nonOwner)).status, 403);
+    }
+  }
   const list = await call("/api/website-messages", "GET", {}, "", staff);
   assert.equal(list.body.length, 2);
   assert.equal(JSON.stringify(list.body).includes("secretHash"), false);
@@ -228,4 +245,21 @@ test("guest isolation, staff access, persistence, validation and retry deduplica
   );
   assert.equal(writes, 5);
   assert.equal(events, 5);
+
+  const deletePath = `/api/website-messages/${a.body.id}`;
+  assert.equal((await call(deletePath, "DELETE", {}, "", staff)).status, 200);
+  assert.equal((await call(deletePath, "DELETE", {}, "", staff)).status, 200);
+  assert.equal(writes, 6);
+  const remaining = await call("/api/website-messages", "GET", {}, "", staff);
+  assert.deepEqual(remaining.body.map((row) => row.id), [b.body.id]);
+  const guestHistory = await call("/api/website-chat", "GET", {}, a.body.token);
+  assert.equal(guestHistory.body.messages.length, 2);
+  assert.equal(guestHistory.body.removedFromInboxAt, undefined);
+  await call("/api/website-chat", "POST", { text: "Hello", requestId: "1" }, a.body.token);
+  assert.equal(writes, 6);
+  await call("/api/website-chat", "POST", { text: "A new question", requestId: "2" }, a.body.token);
+  const reopened = await call("/api/website-messages", "GET", {}, "", staff);
+  assert.equal(reopened.body.find((row) => row.id === a.body.id).messages.at(-1).text, "A new question");
+  assert.equal(writes, 7);
+  assert.equal(events, 7);
 });
