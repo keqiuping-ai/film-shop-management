@@ -23,7 +23,12 @@
         })[c],
     );
   const auth = () => localStorage.getItem("filmShopCloud.token") || "";
-  const canAccess = () => Boolean(auth()) && window.getQuadCallContext?.().user?.role === "owner";
+  const currentUser = () => window.getQuadCallContext?.()?.user;
+  const isOwner = () => currentUser()?.role === "owner";
+  function canAccess() {
+    const user = currentUser();
+    return Boolean(auth() && (user?.role === "owner" || user?.permissions?.websiteMessagesReceive === true));
+  }
   const storageKey = () => "quad.website-seen." + auth().slice(-20);
   const unread = (r) =>
     r.messages.filter(
@@ -45,7 +50,7 @@
   };
   async function request(body, path = "/api/website-messages", method = body ? "POST" : "GET") {
     const token = auth();
-    if (!canAccess()) throw Error("只有老板账号可以管理网站客户留言");
+    if (!canAccess()) throw Error("当前账号没有网站客户留言权限");
     const r = await fetch(path, {
       method,
       headers: {
@@ -165,7 +170,7 @@
         }),
     );
     const r = rows.find((r) => r.id === active);
-    panel.querySelector("[data-delete]").hidden = !r;
+    panel.querySelector("[data-delete]").hidden = !r || !isOwner();
     panel.querySelector("[data-delete]").disabled = deleting;
     panel.querySelector("[data-form]").hidden = !r;
     panel.querySelector("[data-title]").textContent = r
@@ -174,7 +179,7 @@
     const emailButton = panel.querySelector("[data-email-toggle]");
     const customerEmail = emailFor(r);
     if (emailButton) {
-      emailButton.hidden = !r;
+      emailButton.hidden = !r || !isOwner();
       emailButton.disabled = !customerEmail;
       emailButton.textContent = customerEmail ? "✉️ 发邮件" : "无有效邮箱";
       emailButton.title = customerEmail || "该客户没有有效邮箱";
@@ -266,9 +271,17 @@
     p.id = "websiteStaffPanel";
     p.style =
       "position:fixed;inset:5vh 3vw;z-index:10020;background:#f7fafb;color:#17212b;border:1px solid #cddde2;border-radius:14px;padding:18px;box-shadow:0 5px 30px #0005;display:flex;flex-direction:column;font:16px system-ui";
-    p.innerHTML = `<header style="display:flex;justify-content:space-between"><strong>网站客户留言 · 仅老板可见</strong><button class="btn" data-close>关闭 ×</button></header><div class="website-staff-layout"><div data-list class="website-staff-list"></div><div class="website-staff-conversation"><div class="website-customer-head"><b data-title style="overflow-wrap:anywhere"></b><div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px"><button class="btn website-email-toggle" type="button" data-email-toggle hidden>✉️ 发邮件</button><button class="btn danger" type="button" data-delete hidden>删除会话</button></div></div><form data-email-form class="website-email-form" hidden><div><strong>直接发送邮件</strong><small>收件人：<span data-email-to></span></small></div><label>主题<input data-email-subject maxlength="200" required placeholder="请输入邮件主题"></label><label>正文<textarea data-email-text maxlength="8000" required rows="5" placeholder="请输入邮件正文…"></textarea></label><div class="website-email-actions"><span data-email-status role="status"></span><button class="btn" type="button" data-email-cancel>取消</button><button class="btn primary" type="submit" data-email-send>发送邮件</button></div></form><div data-history class="website-staff-history" aria-live="polite"></div><form data-form class="website-staff-form"><div data-translation-preview class="website-reply-translation" hidden></div><div class="website-staff-translate-row"><button class="btn" type="button" data-translate-reply>🌐 中英AI翻译</button><span data-status role="status"></span></div><textarea data-text maxlength="4000" required rows="3" placeholder="可以先输入中文，翻译成英文后再发送…"></textarea><div data-language-warning class="website-language-warning" role="alert" hidden></div><button class="btn primary" data-send type="submit">发送回复</button></form></div></div>`;
+    p.innerHTML = `<header style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px"><strong>网站客户留言</strong><button class="btn" type="button" data-manage-access hidden>管理接收权限</button></div><button class="btn" data-close>关闭 ×</button></header><div class="website-staff-layout"><div data-list class="website-staff-list"></div><div class="website-staff-conversation"><div class="website-customer-head"><b data-title style="overflow-wrap:anywhere"></b><div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px"><button class="btn website-email-toggle" type="button" data-email-toggle hidden>✉️ 发邮件</button><button class="btn danger" type="button" data-delete hidden>删除会话</button></div></div><form data-email-form class="website-email-form" hidden><div><strong>直接发送邮件</strong><small>收件人：<span data-email-to></span></small></div><label>主题<input data-email-subject maxlength="200" required placeholder="请输入邮件主题"></label><label>正文<textarea data-email-text maxlength="8000" required rows="5" placeholder="请输入邮件正文…"></textarea></label><div class="website-email-actions"><span data-email-status role="status"></span><button class="btn" type="button" data-email-cancel>取消</button><button class="btn primary" type="submit" data-email-send>发送邮件</button></div></form><div data-history class="website-staff-history" aria-live="polite"></div><form data-form class="website-staff-form"><div data-translation-preview class="website-reply-translation" hidden></div><div class="website-staff-translate-row"><button class="btn" type="button" data-translate-reply>🌐 中英AI翻译</button><span data-status role="status"></span></div><textarea data-text maxlength="4000" required rows="3" placeholder="可以先输入中文，翻译成英文后再发送…"></textarea><div data-language-warning class="website-language-warning" role="alert" hidden></div><button class="btn primary" data-send type="submit">发送回复</button></form></div></div>`;
     document.body.append(p);
     p.querySelector("[data-close]").onclick = () => p.remove();
+    const manageAccess = p.querySelector("[data-manage-access]");
+    manageAccess.hidden = !isOwner() || typeof window.setPage !== "function";
+    manageAccess.onclick = () => {
+      if (!isOwner()) return;
+      p.remove();
+      window.closeModal?.();
+      window.setPage("users");
+    };
     const emailForm = p.querySelector("[data-email-form]");
     const closeEmail = () => {
       emailForm.hidden = true;
@@ -325,7 +338,7 @@
     syncSelectedDraft(p);
     p.querySelector("[data-delete]").onclick = async () => {
       const row = rows.find((item) => item.id === active);
-      if (!row || deleting || !confirm(`从网站留言列表删除「${row.name}」的整段会话？客户再次留言时会重新显示。`)) return;
+      if (!isOwner() || !row || deleting || !confirm(`从网站留言列表删除「${row.name}」的整段会话？客户再次留言时会重新显示。`)) return;
       deleting = true;
       inboxRevision++;
       p.querySelector("[data-delete]").disabled = true;

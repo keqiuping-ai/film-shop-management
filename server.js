@@ -2100,6 +2100,7 @@ function defaultPermissions(role) {
     reportsView: false,
     fullFinanceView: false,
     usersManage: false,
+    websiteMessagesReceive: false,
     customerCodexChat: false,
     aiRulesEdit: false,
     settingsEdit: false
@@ -2107,7 +2108,7 @@ function defaultPermissions(role) {
   const all = Object.fromEntries(Object.keys(none).map(k => [k, true]));
   const byRole = {
     owner: all,
-    manager: { ...all, fieldSalesManage: false, customerCodexChat: false },
+    manager: { ...all, fieldSalesManage: false, customerCodexChat: false, websiteMessagesReceive: false },
     frontdesk: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true },
     sales: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true, fieldSalesView: true, fieldSalesEdit: true },
     clerk: { ...none, jobsView: true, jobsCreate: true, jobsEdit: true, pricingView: true, inventoryView: true, ordersView: true, ordersEdit: true, shipmentsView: true, shipmentsEdit: true, schedulesView: true, schedulesEdit: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, expensesView: true, expensesEdit: true, reimbursementsView: true, reimbursementsCreate: true },
@@ -14638,6 +14639,7 @@ async function api(req, res) {
       item.branchIds = [...new Set([item.defaultBranchId, ...(Array.isArray(item.branchIds) ? item.branchIds : [])].map(value => String(value || '').trim()).filter(Boolean))];
       if (item.branchIds.some(branchId => !customerBranches(db).some(branch => branch.id === branchId))) return send(res, 400, { error: '员工分店权限中包含不存在的分店' });
       item.permissions = { ...defaultPermissions(item.role), ...(body.permissions || {}) };
+      item.permissions.websiteMessagesReceive = user.role === 'owner' && body.permissions?.websiteMessagesReceive === true;
       if (user.role === 'owner') {
         item.employmentDocuments = [];
         normalizeEmploymentVerification(item, body);
@@ -14900,6 +14902,10 @@ async function api(req, res) {
       if (body.password) next.passwordHash = hashPassword(body.password);
       delete next.password;
       next.permissions = { ...defaultPermissions(next.role), ...(body.permissions || {}) };
+      const canChangeWebsiteMessages = user.role === 'owner' && typeof body.permissions?.websiteMessagesReceive === 'boolean';
+      next.permissions.websiteMessagesReceive = canChangeWebsiteMessages
+        ? body.permissions.websiteMessagesReceive
+        : db[collection][idx].permissions?.websiteMessagesReceive === true;
       if (user.role === 'owner') {
         next.employmentDocuments = Array.isArray(db[collection][idx].employmentDocuments) ? db[collection][idx].employmentDocuments : [];
         normalizeEmploymentVerification(next, body);

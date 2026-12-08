@@ -1,11 +1,13 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const create = require("../lib/website-messages");
-test("guest isolation, owner-only inbox access, deletion, and retry deduplication", async () => {
+test("guest isolation, delegated inbox access, owner-only deletion, and retry deduplication", async () => {
   let db = { users: [
     { id: "owner", role: "owner", active: true },
     { id: "manager", role: "manager", active: true },
     { id: "sales", role: "sales", active: true },
+    { id: "authorized-sales", role: "sales", active: true, permissions: { websiteMessagesReceive: true } },
+    { id: "inactive", role: "sales", active: false, permissions: { websiteMessagesReceive: true } },
   ] },
     writes = 0,
     events = 0,
@@ -20,7 +22,8 @@ test("guest isolation, owner-only inbox access, deletion, and retry deduplicatio
     readBody: async (req) => req.body,
     send: (res, status, body) => Object.assign(res, { status, body }),
     notifyDataChanged: (_action, _id, targets) => {
-      assert.deepEqual(targets, ["owner"]);
+      const granted = db.users.find((user) => user.id === "authorized-sales").permissions.websiteMessagesReceive;
+      assert.deepEqual(targets, granted ? ["owner", "authorized-sales"] : ["owner"]);
       events++;
     },
     translateIncoming: async (text) => {
@@ -87,7 +90,7 @@ test("guest isolation, owner-only inbox access, deletion, and retry deduplicatio
     404,
   );
   const staff = { id: "owner", name: "Owner" };
-  for (const id of ["manager", "sales"]) {
+  for (const id of ["manager", "sales", "inactive"]) {
     const nonOwner = { id, role: "owner" };
     for (const [method, suffix] of [
       ["GET", ""], ["POST", ""], ["POST", "/send-email"],
@@ -97,6 +100,10 @@ test("guest isolation, owner-only inbox access, deletion, and retry deduplicatio
       assert.equal((await call("/api/website-messages" + suffix, method, { id: a.body.id }, "", nonOwner)).status, 403);
     }
   }
+  const authorized = { id: "authorized-sales", name: "Sales" };
+  assert.equal((await call("/api/website-messages", "GET", {}, "", authorized)).body.length, 2);
+  assert.equal((await call(`/api/website-messages/${a.body.id}`, "DELETE", {}, "", authorized)).status, 403);
+  assert.equal((await call("/api/website-messages/send-email", "POST", { id: a.body.id }, "", authorized)).status, 403);
   const list = await call("/api/website-messages", "GET", {}, "", staff);
   assert.equal(list.body.length, 2);
   assert.equal(JSON.stringify(list.body).includes("secretHash"), false);
@@ -162,7 +169,7 @@ test("guest isolation, owner-only inbox access, deletion, and retry deduplicatio
     "POST",
     { id: a.body.id, text: "Welcome", requestId: "reply1" },
     "",
-    staff,
+    authorized,
   );
   await call(
     "/api/website-messages",
@@ -255,6 +262,8 @@ test("guest isolation, owner-only inbox access, deletion, and retry deduplicatio
   const guestHistory = await call("/api/website-chat", "GET", {}, a.body.token);
   assert.equal(guestHistory.body.messages.length, 2);
   assert.equal(guestHistory.body.removedFromInboxAt, undefined);
+  db.users.find((user) => user.id === authorized.id).permissions.websiteMessagesReceive = false;
+  assert.equal((await call("/api/website-messages", "GET", {}, "", authorized)).status, 403);
   await call("/api/website-chat", "POST", { text: "Hello", requestId: "1" }, a.body.token);
   assert.equal(writes, 6);
   await call("/api/website-chat", "POST", { text: "A new question", requestId: "2" }, a.body.token);

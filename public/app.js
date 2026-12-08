@@ -888,6 +888,7 @@ const permissionLabels = [
   ['reportsView', '查看报表', 'View reports'],
   ['fullFinanceView', '查看完整财报/成本/利润', 'View full financials / costs / profit'],
   ['usersManage', '管理员工账号和权限', 'Manage users and permissions'],
+  ['websiteMessagesReceive', '接收网站客户留言（查看、提醒和回复）', 'Receive website customer messages (view, notifications, and replies)'],
   ['customerCodexChat', '允许与客服 Codex 沟通', 'Communicate with Customer Service Codex'],
   ['aiRulesEdit', '管理AI客服（含API、自动回复和全部规则）', 'Manage AI service, API, auto reply, and all rules'],
   ['settingsEdit', '修改系统设置/检查升级', 'Edit settings / check updates']
@@ -2350,7 +2351,7 @@ function messageModalHtml(users) {
   const mentionedMe = currentUserHasUnreadMention();
   return `<div class="message-layout">
     <div class="message-people">
-      ${user?.role === 'owner' ? '<button class="message-person" onclick="WebsiteStaff.open()">🌐 <span>网站客户留言 / Website messages</span><strong data-website-count></strong></button>' : ''}
+      ${user?.role === 'owner' || user?.permissions?.websiteMessagesReceive === true ? '<button class="message-person" onclick="WebsiteStaff.open()">🌐 <span>网站客户留言 / Website messages</span><strong data-website-count></strong></button>' : ''}
       <button class="message-person message-group-person ${activeMessageUserId === GROUP_CHAT_ID ? 'active' : ''}" onclick="selectMessageUser('${GROUP_CHAT_ID}')">
         <span class="message-person-identity"><span class="message-group-avatar">群</span><span>${lang === 'zh' ? '全体员工群聊' : 'All Staff Group'}</span></span>
         ${mentionedMe ? `<strong class="message-mention-me">${lang === 'zh' ? '@我' : '@me'}</strong>` : (groupUnread ? `<strong>${groupUnread > 99 ? '99+' : groupUnread}</strong>` : '')}
@@ -13311,7 +13312,7 @@ function permissionEditor(permissions) {
   return `<div class="wide" style="margin-top:16px">
     <h4 style="margin:0 0 10px">${lang === 'zh' ? '权限设置' : 'Permissions'}</h4>
     <div class="permission-grid">
-      ${permissionLabels.map(([key, zh, en]) => `
+      ${permissionLabels.filter(([key]) => key !== 'websiteMessagesReceive' || user?.role === 'owner').map(([key, zh, en]) => `
         <label class="check-row">
           <input type="checkbox" data-permission="${key}" ${permissions[key] ? 'checked' : ''} />
           <span>${lang === 'zh' ? zh : en}</span>
@@ -13329,6 +13330,7 @@ function readPermissions() {
 function applyRolePermissions(role) {
   const permissions = roleDefaultPermissions(role);
   document.querySelectorAll('[data-permission]').forEach(input => {
+    if (input.dataset.permission === 'websiteMessagesReceive') return;
     input.checked = Boolean(permissions[input.dataset.permission]);
   });
 }
@@ -13338,7 +13340,7 @@ function roleDefaultPermissions(role) {
   const all = Object.fromEntries(permissionLabels.map(([key]) => [key, true]));
   const byRole = {
     owner: all,
-    manager: { ...all, fieldSalesManage: false, customerCodexChat: false },
+    manager: { ...all, fieldSalesManage: false, customerCodexChat: false, websiteMessagesReceive: false },
     frontdesk: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true },
     sales: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true, fieldSalesView: true, fieldSalesEdit: true },
     clerk: { ...none, jobsView: true, jobsCreate: true, jobsEdit: true, pricingView: true, inventoryView: true, ordersView: true, ordersEdit: true, shipmentsView: true, shipmentsEdit: true, schedulesView: true, schedulesEdit: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, expensesView: true, expensesEdit: true, reimbursementsView: true, reimbursementsCreate: true },
