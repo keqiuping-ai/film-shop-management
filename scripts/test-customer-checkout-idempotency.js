@@ -16,6 +16,7 @@ let stripePostCount = 0;
 let stripeIdempotencyKey = '';
 let stripeIdempotencyKeys = [];
 let stripeSession = null;
+let lastStripeFields = {};
 let testStripeTimeoutRetry = false;
 let timeoutRetryRequests = 0;
 let testStaleCustomerRecovery = false;
@@ -65,12 +66,14 @@ async function run() {
       stripeIdempotencyKey = String(req.headers['idempotency-key'] || '');
       stripeIdempotencyKeys.push(stripeIdempotencyKey);
       const fields = Object.fromEntries(new URLSearchParams(raw));
+      lastStripeFields = fields;
       if (testStaleCustomerRecovery && fields.customer) {
         staleCustomerFailures += 1;
         res.writeHead(400, { 'Content-Type':'application/json' });
         return res.end(JSON.stringify({ error:{ type:'invalid_request_error',code:'resource_missing',param:'customer',message:`No such customer: '${fields.customer}'` } }));
       }
       stripeSession = {
+        expires_at:Math.floor(Date.now()/1000)+1800,
         id:'cs_test_stable_checkout', url:'https://checkout.stripe.test/stable-checkout', livemode:false,
         customer:testStaleCustomerRecovery ? 'cus_recovered_checkout' : undefined,
         client_reference_id:fields.client_reference_id,
@@ -196,6 +199,29 @@ async function run() {
     assert.notEqual(stripeIdempotencyKeys.at(-1),stripeIdempotencyKeys.at(-2),'Fallback parameters must use a distinct stable Stripe Idempotency-Key');
     db = JSON.parse(fs.readFileSync(path.join(dataDir,'db.json'),'utf8'));
     assert.equal(db.portalCustomers.find(row=>row.account==='checkout-idempotency').stripeCustomerId,'cus_recovered_checkout','The recovered Stripe customer must replace the stale customer ID');
+    testStaleCustomerRecovery = false;
+
+    const productionCheckout = () => request('/api/customer/custom-printed-film/checkout-session', {
+      method:'POST', headers:customerHeaders,
+      body:JSON.stringify({modelCode:'TPUQD-YMXL2018',amount:1,meters:2,vehicleYear:'2026',vehicleMake:'Toyota',vehicleModel:'Camry'})
+    });
+    const [productionFirst, productionDoubleClick] = await Promise.all([productionCheckout(),productionCheckout()]);
+    const production = [productionFirst,productionDoubleClick].find(result=>result.response.status===201);
+    assert(production, JSON.stringify([productionFirst.body,productionDoubleClick.body]));
+    assert.equal(production.body.total,1200);
+    assert.equal(lastStripeFields['line_items[0][price_data][unit_amount]'],'120000');
+    assert.equal(lastStripeFields['line_items[0][price_data][product_data][metadata][sku]'],'TPUQD-YMXL2018');
+    const beforeProductionRetry=stripePostCount;
+    const productionRetry=await productionCheckout();
+    assert.equal(productionRetry.response.status,200);
+    assert.equal(productionRetry.body.orderId,production.body.orderId);
+    assert.equal(stripePostCount,beforeProductionRetry);
+    db=JSON.parse(fs.readFileSync(path.join(dataDir,'db.json'),'utf8'));
+    const productionOrders=db.salesOrders.filter(row=>row.customProductionModel==='TPUQD-YMXL2018');
+    assert.equal(productionOrders.length,1);
+    assert.equal(productionOrders[0].customPrintedFilmMeters,18);
+    assert.equal(productionOrders[0].customPrintedFilmVehicle.model,'Camry');
+    assert.equal(db.inventoryReservations.filter(row=>row.orderId===production.body.orderId).length,0);
 
     const orderingSource = fs.readFileSync(path.join(root,'public/customer-ordering.js'),'utf8');
     const customerSource = fs.readFileSync(path.join(root,'public/customer.js'),'utf8');

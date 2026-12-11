@@ -62,6 +62,9 @@ const INTERNAL_MESSAGE_VIDEO_RETENTION_MS = 5 * 24 * 60 * 60 * 1000;
 const MAX_TWILIO_IMAGE_BYTES = 4.5 * 1024 * 1024;
 const MEDIA_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
 const CUSTOM_PRINTED_FILM_SKU = 'CUSTOM-PRINTED-FILM';
+const SOLAR_BRONZE_SKU = 'TPUQD-YMXL2018';
+const SOLAR_BRONZE_REQUEST_ID = 'production-TPUQD-YMXL2018-20261211';
+const solarBronzeProductionOrdersInFlight = new Set();
 const CUSTOMER_CODEX_GROUP_ID = 'customer-codex-room';
 const CUSTOMER_CODEX_USER = Object.freeze({
   id: 'customer-codex',
@@ -4956,7 +4959,7 @@ function minimumSalePrice(product) {
 }
 
 function isCustomPrintedFilmSku(sku) {
-  return [CUSTOM_PRINTED_FILM_SKU, 'CUSTOM-CUSTOMER-REQUEST'].includes(String(sku || ''));
+  return [CUSTOM_PRINTED_FILM_SKU, SOLAR_BRONZE_SKU, 'CUSTOM-CUSTOMER-REQUEST'].includes(String(sku || ''));
 }
 
 function salesOrderItems(order) {
@@ -9294,16 +9297,19 @@ async function createCustomPrintedFilmStripeSession(req, db, customer, order, lo
     'line_items[0][price_data][currency]':'usd',
     'line_items[0][price_data][unit_amount]':Math.round(custom.amount * 100),
     'line_items[0][price_data][product_data][name]':`${custom.description} · ${custom.meters} m`.slice(0, 120),
-    'line_items[0][price_data][product_data][metadata][sku]':CUSTOM_PRINTED_FILM_SKU,
+    'line_items[0][price_data][product_data][metadata][sku]':order.customProductionModel || CUSTOM_PRINTED_FILM_SKU,
     'line_items[0][price_data][product_data][metadata][printedMeters]':custom.meters,
     'line_items[0][quantity]':1
   };
   applyCustomerStripeFields(fields, customer, locale);
   const session = await createCustomerCheckoutSession(fields, customer, {
-    idempotencyKey:customerCheckoutIdempotencyKey(customer.id, order.portalRequestId || order.id, 'custom-printed-film')
+    idempotencyKey:customerCheckoutIdempotencyKey(customer.id, order.portalRequestId || order.id,
+      order.customProductionModel && Date.parse(order.checkoutExpiresAt)<=Date.now()
+        ? `custom-printed-film-${order.stripeCheckoutSessionId}` : 'custom-printed-film')
   });
   order.stripeCheckoutSessionId=String(session.id || '');
   order.checkoutUrl=String(session.url || '');
+  if(order.customProductionModel && session.expires_at) order.checkoutExpiresAt=new Date(Number(session.expires_at)*1000).toISOString();
   order.paymentStatus='pending';
   order.status='待付款';
   order.paymentMethod='Stripe';
@@ -9821,11 +9827,15 @@ async function api(req, res) {
     }
     if (req.method === 'POST' && url.pathname === '/api/customer/custom-printed-film/checkout-session') {
       const body = await readBody(req);
-      const requestId = String(body.requestId || '').trim().slice(0,120);
-      const description = String(body.description || '').trim().replace(/\s+/g,' ').slice(0,500);
+      const modelCode = String(body.modelCode || '').trim();
+      if (modelCode && modelCode !== SOLAR_BRONZE_SKU) return send(res,400,{ error:'This made-to-order model is unavailable.' });
+      const fixedProduction = modelCode === SOLAR_BRONZE_SKU;
+      const requestId = fixedProduction ? SOLAR_BRONZE_REQUEST_ID : String(body.requestId || '').trim().slice(0,120);
+      if (!fixedProduction && requestId === SOLAR_BRONZE_REQUEST_ID) return send(res,400,{ error:'Please select the made-to-order model.' });
+      const description = fixedProduction ? `Satin Solar Bronze (${SOLAR_BRONZE_SKU})` : String(body.description || '').trim().replace(/\s+/g,' ').slice(0,500);
       const designNotes = String(body.designNotes || '').trim().slice(0,2000);
-      const meters = Math.round(Number(body.meters || 0) * 100) / 100;
-      const amount = Math.round(Number(body.amount || 0) * 100) / 100;
+      const meters = fixedProduction ? 18 : Math.round(Number(body.meters || 0) * 100) / 100;
+      const amount = fixedProduction ? 1200 : Math.round(Number(body.amount || 0) * 100) / 100;
       if (!requestId) return send(res,400,{ error:'The payment request ID is missing.' });
       if (!description) return send(res,400,{ error:'Enter a payment description.' });
       if (!Number.isFinite(meters) || meters <= 0 || meters > 1000) return send(res,400,{ error:'Printed length must be between 0.01 and 1,000 meters.' });
@@ -9837,16 +9847,41 @@ async function api(req, res) {
         url:String(item?.url || '').trim().slice(0,1000)
       })).filter(item=>item.url.startsWith(`${requestPublicBaseUrl(req)}/customer-media/`) || /^\/customer-media\/[a-zA-Z0-9._-]+$/.test(item.url));
       if ((Array.isArray(body.attachments) ? body.attachments : []).length !== attachments.length) return send(res,400,{ error:'One or more design attachments are invalid.' });
-      const existing = (db.salesOrders || []).find(order=>order.portalCustomerId===customer.id && order.portalRequestId===requestId);
+      const productionKey = `${customer.id}:${requestId}`;
+      if (fixedProduction && solarBronzeProductionOrdersInFlight.has(productionKey)) {
+        return send(res,409,{ error:'Checkout is already opening. Please wait a moment before trying again.' });
+      }
+      if (fixedProduction) solarBronzeProductionOrdersInFlight.add(productionKey);
+      try {
+      const checkoutDb = fixedProduction ? readDb() : db;
+      const saveCheckout = (order, afterStripe=false) => {
+        if (!fixedProduction || !afterStripe) {
+          writeDb(checkoutDb);
+          return checkoutDb;
+        }
+        const latest = readDb();
+        const stored = latest.salesOrders.find(row=>row.id===order.id);
+        if(stored && stored.paymentStatus!=='paid') {
+          for(const field of ['stripeCheckoutSessionId','checkoutUrl','checkoutExpiresAt','paymentStatus','status','paymentMethod','stripeLivemode','paymentEnvironment','paymentError','updatedAt']) {
+            if(field in order) stored[field]=order[field];
+          }
+        }
+        writeDb(latest);
+        return latest;
+      };
+      const existing = (checkoutDb.salesOrders || []).find(order=>order.portalCustomerId===customer.id && order.portalRequestId===requestId);
       if (existing) {
         if (String(existing.paymentStatus || '').toLowerCase() === 'paid') return send(res,409,{ error:'This custom printed film payment has already been paid.' });
         try {
-          const result = await createCustomPrintedFilmStripeSession(req,db,customer,existing,body.locale);
-          writeDb(db); notifyDataChanged('customer-custom-checkout-renewed',existing.id);
+          if(fixedProduction && existing.checkoutUrl && Date.parse(existing.checkoutExpiresAt)>Date.now()) {
+            return send(res,200,{orderId:existing.id,checkoutUrl:existing.checkoutUrl,total:amount,currency:'usd'});
+          }
+          const result = await createCustomPrintedFilmStripeSession(req,checkoutDb,customer,existing,body.locale);
+          saveCheckout(existing,true); notifyDataChanged('customer-custom-checkout-renewed',existing.id);
           return send(res,200,result);
         } catch(error) {
           reportCustomerCheckoutFailure(error,{ orderId:existing.id,customerId:customer.id });
-          existing.paymentStatus='checkout_failed'; existing.paymentError=String(error.message || error).slice(0,500); existing.updatedAt=new Date().toISOString(); writeDb(db);
+          existing.paymentStatus='checkout_failed'; existing.paymentError=String(error.message || error).slice(0,500); existing.updatedAt=new Date().toISOString(); saveCheckout(existing,true);
           return send(res,502,{ error:existing.paymentError,code:'STRIPE_CHECKOUT_FAILED' });
         }
       }
@@ -9867,17 +9902,28 @@ async function api(req, res) {
         note:designNotes,customerDemand:demandLines.join('\n').slice(0,3000),portalCustomerId:customer.id,portalRequestId:requestId,portalSource:true,portalNew:true,portalAttachments:attachments,paymentTransactions:[],createdAt:now.toISOString(),updatedAt:now.toISOString(),
         customPrintedFilm:true,customerEnteredAmount:true,customPrintedFilmDescription:description,customPrintedFilmMeters:meters,customPrintedFilmPattern:pattern,customPrintedFilmVehicle:vehicle,customPrintedFilmDesignNotes:designNotes
       };
-      db.salesOrders.push(order);
-      writeDb(db);
+      if(fixedProduction){
+        order.item=SOLAR_BRONZE_SKU;
+        order.items[0].item=SOLAR_BRONZE_SKU;
+        order.items[0].name=description;
+        order.customProductionModel=SOLAR_BRONZE_SKU;
+        order.customerEnteredAmount=false;
+      }
+      checkoutDb.salesOrders.push(order);
+      writeDb(checkoutDb);
       try {
-        const result=await createCustomPrintedFilmStripeSession(req,db,customer,order,body.locale);
-        audit(db,{ id:`customer-${customer.id}`,name:customer.businessName || customer.contactName },'create-custom-printed-film-checkout',{ collection:'salesOrders',recordId:order.id,recordLabel:order.customer,detail:`Custom printed film ${meters} m · customer-entered payment $${amount.toFixed(2)}` });
-        writeDb(db); notifyDataChanged('customer-custom-checkout-created',order.id);
+        const result=await createCustomPrintedFilmStripeSession(req,checkoutDb,customer,order,body.locale);
+        const savedDb=saveCheckout(order,true);
+        audit(savedDb,{ id:`customer-${customer.id}`,name:customer.businessName || customer.contactName },'create-custom-printed-film-checkout',{ collection:'salesOrders',recordId:order.id,recordLabel:order.customer,detail:`${fixedProduction ? SOLAR_BRONZE_SKU : 'Custom printed film'} ${meters} m · $${amount.toFixed(2)}` });
+        writeDb(savedDb); notifyDataChanged('customer-custom-checkout-created',order.id);
         return send(res,201,result);
       } catch(error) {
         reportCustomerCheckoutFailure(error,{ orderId:order.id,customerId:customer.id });
-        order.status='付款建立失败';order.paymentStatus='checkout_failed';order.paymentError=String(error.message || error).slice(0,500);order.updatedAt=new Date().toISOString();writeDb(db);
+        order.status='付款建立失败';order.paymentStatus='checkout_failed';order.paymentError=String(error.message || error).slice(0,500);order.updatedAt=new Date().toISOString();saveCheckout(order,true);
         return send(res,502,{ error:order.paymentError,code:'STRIPE_CHECKOUT_FAILED' });
+      }
+      } finally {
+        if (fixedProduction) solarBronzeProductionOrdersInFlight.delete(productionKey);
       }
     }
     if (req.method === 'POST' && url.pathname === '/api/customer/checkout-session') {

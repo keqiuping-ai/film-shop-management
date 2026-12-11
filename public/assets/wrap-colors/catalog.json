@@ -4,6 +4,7 @@
     "name": "Satin Solar Bronze",
     "finish": "satin",
     "inventorySpecificationOnly": true,
+    "productionOrder": {"meters": 18, "amount": 1200},
     "image": "/assets/wrap-colors-cropped/tpuqd-ymxl2018.jpg"
   },
   {

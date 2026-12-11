@@ -210,6 +210,12 @@ function appendWrapSelection({code,name,color='#888',finish='库存型号',size=
 }
 
 window.addManualWrapColor = function () {
+  const productionForm=document.getElementById('wrapProductionOrder');
+  if(!productionForm.hidden){
+    productionForm.scrollIntoView({behavior:'smooth',block:'center'});
+    productionForm.elements.vehicleYear.focus({preventScroll:true});
+    return;
+  }
   if(!requireDealerForCatalogOrder('color-wrap'))return;
   const quickOrder=document.querySelector('.wrap-manual');
   const code=document.getElementById('manualWrapCode').value.trim().toUpperCase();
@@ -262,7 +268,7 @@ function activateWrapColorImages() {
 async function loadRealWrapColors() {
   try {
     const [colors,vehiclePreviews]=await Promise.all([
-      fetch('/assets/wrap-colors/catalog.json').then(response=>response.json()),
+      fetch('/assets/wrap-colors/catalog.json?v=2-solar-bronze').then(response=>response.json()),
       fetch('/retail/wrap-examples.json').then(response=>response.json())
     ]);
     const sourceKey=value=>String(value||'').split('/').pop().replace(/\.[^.]+$/,'').toLowerCase();
@@ -287,13 +293,29 @@ async function loadRealWrapColors() {
       button.addEventListener('click',()=>selectRealWrapSwatch(button,color));
       grid.appendChild(button);
     });
+    const requestedModel=new URLSearchParams(location.search).get('model');
+    const requestedColor=realWrapColors.find(color=>color.productionOrder&&color.code===requestedModel);
+    if(requestedColor){
+      const index=realWrapColors.indexOf(requestedColor);
+      selectRealWrapSwatch(grid.children[index],requestedColor,{scroll:false});
+    }
   } catch (error) {
     console.warn('Unable to load the vehicle wrap preview catalog.',error);
   }
 }
 
-function selectRealWrapSwatch(button,color) {
+function selectRealWrapSwatch(button,color,{scroll=true}={}) {
   document.querySelectorAll('.wrap-swatch').forEach(item=>item.classList.toggle('selected',item===button));
+  const productionForm=document.getElementById('wrapProductionOrder');
+  productionForm.hidden=!color.productionOrder;
+  if(color.productionOrder){
+    fillQuickWrapOrder({code:color.code,name:color.name,finish:color.finish,defaultSize:`${color.productionOrder.meters} m`,scroll:false});
+    productionForm.elements.modelCode.value=color.code;
+    productionForm.querySelector('h2').textContent=`${color.name} · ${color.code}`;
+    productionForm.querySelector('.wrap-production-price').textContent=`1 roll · ${color.productionOrder.meters} m · USD $${color.productionOrder.amount.toFixed(2)}`;
+    if(scroll)productionForm.scrollIntoView({behavior:'smooth',block:'center'});
+    return;
+  }
   if(color.inventorySpecificationOnly){
     const matches=(state?.products||[]).filter(product=>
       [product.model,product.sku].some(value=>normalizeCatalogToken(value)===normalizeCatalogToken(color.code))
@@ -304,7 +326,7 @@ function selectRealWrapSwatch(button,color) {
   fillQuickWrapOrder({code:color.code,name:color.name,finish:color.finish,color:'#777'});
 }
 
-function fillQuickWrapOrder({code,name,finish='库存型号',color='#888',product=null,defaultSize='1.52*18m'}) {
+function fillQuickWrapOrder({code,name,finish='库存型号',color='#888',product=null,defaultSize='1.52*18m',scroll=true}) {
   const quickOrder=document.querySelector('.wrap-manual');
   document.getElementById('manualWrapCode').value=code;
   document.getElementById('manualWrapName').value=name;
@@ -321,11 +343,45 @@ function fillQuickWrapOrder({code,name,finish='库存型号',color='#888',produc
   option.selected=true;
   sizeSelect.appendChild(option);
   document.getElementById('manualWrapSuggestions')?.classList.add('hidden');
-  if(window.innerWidth<760)quickOrder.scrollIntoView({behavior:'smooth',block:'start'});
+  if(scroll&&window.innerWidth<760)quickOrder.scrollIntoView({behavior:'smooth',block:'start'});
 }
 
 document.querySelector('.wrap-tools').after(document.querySelector('.wrap-manual'));
 document.querySelector('.wrap-manual').after(document.getElementById('wrapSelectedList'));
+document.querySelector('.wrap-manual').insertAdjacentHTML('afterend',`
+  <form id="wrapProductionOrder" class="custom-wrap" hidden>
+    <div class="custom-wrap-heading"><span>MADE TO ORDER / 按单生产</span><h2></h2><p class="wrap-production-price" data-i18n-user-content></p></div>
+    <div class="custom-vehicle">
+      <input name="modelCode" type="hidden">
+      <label>Vehicle year / 年份<input name="vehicleYear" maxlength="20"></label>
+      <label>Vehicle make / 品牌<input name="vehicleMake" maxlength="100"></label>
+      <label>Vehicle model / 车型<input name="vehicleModel" maxlength="100"></label>
+    </div>
+    <button type="submit">进入 Stripe 安全付款</button>
+    <p role="status" data-i18n-user-content></p>
+  </form>`);
+const wrapProductionForm=document.getElementById('wrapProductionOrder');
+wrapProductionForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const form=event.currentTarget;
+  const button=form.querySelector('button');
+  if(button.disabled)return;
+  if(!requireDealerForCatalogOrder('color-wrap'))return;
+  button.disabled=true;
+  const status=form.querySelector('[role="status"]');
+  status.textContent=catalogLocale()==='zh-CN'?'正在建立安全付款…':'Opening secure payment…';
+  try {
+    const order=Object.fromEntries(new FormData(form));
+    const result=await api('/api/customer/custom-printed-film/checkout-session',{
+      method:'POST',body:JSON.stringify({...order,locale:catalogLocale()}),timeoutMs:60000
+    });
+    if(!result.checkoutUrl)throw new Error(customPrintedFilmText('stripe'));
+    window.location.assign(result.checkoutUrl);
+  } catch(error) {
+    status.textContent=error.message;
+    button.disabled=false;
+  }
+});
 document.querySelector('.wrap-continue')?.remove();
 document.querySelector('#wrapSelectedList header span').textContent='当前订单';
 document.querySelector('#wrapSelectedList header h2').textContent='订购清单';
@@ -603,6 +659,7 @@ window.addPpfInventoryProduct=function(){
   rows.appendChild(row);document.getElementById('ppfSelectedList').classList.remove('hidden');document.getElementById('ppfInventoryQty').value=1;updatePpfCartCount();document.getElementById('ppfSelectedList').scrollIntoView({behavior:'smooth',block:'center'});
 };
 window.searchColorWrapInventory=function(value){
+  document.getElementById('wrapProductionOrder').hidden=true;
   const quick=document.querySelector('.wrap-manual');delete quick.dataset.productSku;document.getElementById('manualWrapName').value='';document.getElementById('manualWrapSize').innerHTML='<option value="">选择后自动带入</option>';
   renderCatalogInventoryResults({value,kind:'color-wrap',resultsId:'manualWrapSuggestions',selectProduct:window.selectColorWrapInventoryProduct});
 };
