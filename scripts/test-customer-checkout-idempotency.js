@@ -221,7 +221,16 @@ async function run() {
     assert.equal(productionOrders.length,1);
     assert.equal(productionOrders[0].customPrintedFilmMeters,18);
     assert.equal(productionOrders[0].customPrintedFilmVehicle.model,'Camry');
-    assert.equal(db.inventoryReservations.filter(row=>row.orderId===production.body.orderId).length,0);
+    const productionHolds=db.inventoryReservations.filter(row=>row.orderId===production.body.orderId&&row.status==='pending_payment');
+    assert.equal(productionHolds.length,1);
+    assert.equal(productionHolds[0].branchId,'las-vegas');
+    assert.equal(productionHolds[0].qty,1);
+    assert.equal(db.products.find(row=>row.sku==='TPUQD-YMXL2018').qty,1);
+    const bronzeReceipts=db.movements.filter(row=>row.sku==='TPUQD-YMXL2018');
+    assert.equal(bronzeReceipts.length,1);
+    assert.equal(bronzeReceipts[0].branchId,'las-vegas');
+    assert.equal(bronzeReceipts[0].type,'in');
+    assert.equal(bronzeReceipts[0].qty,1);
 
     const orderingSource = fs.readFileSync(path.join(root,'public/customer-ordering.js'),'utf8');
     const customerSource = fs.readFileSync(path.join(root,'public/customer.js'),'utf8');

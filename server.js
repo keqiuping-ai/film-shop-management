@@ -3775,6 +3775,52 @@ function applyArchitecturalFilmCatalogMigration() {
   console.log(`Architectural film catalog migration completed. Backup saved as ${backupName}. Counts: ${JSON.stringify(counts)}`);
 }
 
+function applySolarBronzeLasVegasReceipt() {
+  const db = readDb();
+  const receiptId = 'solar-bronze-las-vegas-initial-roll';
+  if (db.solarBronzeLasVegasReceiptApplied || db.movements.some(row => row.id === receiptId)) return;
+  const branchId = 'las-vegas';
+  const existing = db.products.find(row => String(row.sku || '').toUpperCase() === SOLAR_BRONZE_SKU);
+  if (existing && (Number(existing.qty) !== 0 || db.movements.some(row => row.sku === existing.sku))) {
+    console.warn('Solar Bronze receipt skipped: existing stock or movement history requires review.');
+    return;
+  }
+  if (!customerBranches(db).some(branch => branch.id === branchId)) return;
+  const now = new Date().toISOString();
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const backupPath = path.join(BACKUP_DIR, `db-before-${receiptId}-${now.replace(/[:.]/g, '-')}.json`);
+  fs.writeFileSync(backupPath, JSON.stringify(db), {flag:'wx'});
+  const backup = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
+  if (!Array.isArray(backup.products) || !Array.isArray(backup.movements)) {
+    throw new Error('Solar Bronze inventory backup verification failed');
+  }
+  const product = existing || {
+    id: id(), sku: SOLAR_BRONZE_SKU, model: SOLAR_BRONZE_SKU, name: 'Satin Solar Bronze',
+    specification: '18 m', category: 'Color Change Wrap', unit: 'roll', qty: 0,
+    price: 1200, wholesale: 1200, location: 'Las Vegas warehouse', active: true,
+    portalVisible: false, portalPurchasable: false, createdAt: now
+  };
+  if (!existing) db.products.push(product);
+  const movement = {
+    id: receiptId, sku: product.sku, branchId, type: 'in', qty: 1,
+    date: dateInTimezone(db.settings?.timezone || 'America/Los_Angeles'),
+    note: '生产完工入库 · Satin Solar Bronze · 18 米 / 卷',
+    createdAt: now, createdBy: 'System'
+  };
+  const error = validateMovement(db, movement);
+  if (error) throw new Error(error);
+  db.movements.push(movement);
+  applyMovement(db, movement);
+  if (branchStockQty(db, product.sku, branchId) !== 1) throw new Error('Solar Bronze Las Vegas stock verification failed');
+  audit(db, {id:'system', name:'System'}, 'create-movements', {
+    collection:'movements', recordId:receiptId, recordLabel:product.sku, after:movement,
+    detail:'拉斯维加斯仓生产完工入库 1 卷，18 米'
+  });
+  db.solarBronzeLasVegasReceiptApplied = now;
+  writeDb(db);
+  console.log('Solar Bronze: recorded one finished roll in Las Vegas.');
+}
+
 function branchStockQty(db, sku, branchId) {
   return Number(branchInventorySnapshot(db, { role: 'owner' }).find(row => row.sku === sku && row.branchId === branchId)?.qty || 0);
 }
@@ -4959,7 +5005,7 @@ function minimumSalePrice(product) {
 }
 
 function isCustomPrintedFilmSku(sku) {
-  return [CUSTOM_PRINTED_FILM_SKU, SOLAR_BRONZE_SKU, 'CUSTOM-CUSTOMER-REQUEST'].includes(String(sku || ''));
+  return [CUSTOM_PRINTED_FILM_SKU, 'CUSTOM-CUSTOMER-REQUEST'].includes(String(sku || ''));
 }
 
 function salesOrderItems(order) {
@@ -9282,6 +9328,23 @@ function customPrintedFilmCheckoutData(order) {
 async function createCustomPrintedFilmStripeSession(req, db, customer, order, locale) {
   const custom = customPrintedFilmCheckoutData(order);
   if (!custom) throw new Error('The custom printed film payment details are incomplete.');
+  if (order.customProductionModel === SOLAR_BRONZE_SKU) {
+    if (order.checkoutUrl && Date.parse(order.checkoutExpiresAt)>Date.now()) {
+      return {orderId:order.id,checkoutUrl:order.checkoutUrl,total:custom.amount,currency:'usd'};
+    }
+    const branchId = 'las-vegas';
+    const available = branchStockQty(db,SOLAR_BRONZE_SKU,branchId)
+      - activeInventoryReservationQty(db,SOLAR_BRONZE_SKU,branchId,order.id);
+    if (available < 1) throw new Error('This Satin Solar Bronze roll is currently unavailable.');
+    const now = Date.now();
+    releaseOrderInventoryReservations(db,order.id);
+    db.inventoryReservations.push({
+      id:id(),orderId:order.id,portalCustomerId:customer.id,sku:SOLAR_BRONZE_SKU,
+      qty:1,branchId,status:'pending_payment',createdAt:new Date(now).toISOString(),
+      expiresAt:new Date(now+25*3600_000).toISOString()
+    });
+    writeDb(db);
+  }
   const paymentEnvironment = customerStripePaymentEnvironment();
   const baseUrl = customerCheckoutBaseUrl(req);
   const fields = {
@@ -9309,7 +9372,12 @@ async function createCustomPrintedFilmStripeSession(req, db, customer, order, lo
   });
   order.stripeCheckoutSessionId=String(session.id || '');
   order.checkoutUrl=String(session.url || '');
-  if(order.customProductionModel && session.expires_at) order.checkoutExpiresAt=new Date(Number(session.expires_at)*1000).toISOString();
+  if(order.customProductionModel && session.expires_at) {
+    order.checkoutExpiresAt=new Date(Number(session.expires_at)*1000).toISOString();
+    for(const reservation of readDb().inventoryReservations.filter(row=>row.orderId===order.id&&row.status==='pending_payment')) {
+      reservation.expiresAt=order.checkoutExpiresAt;
+    }
+  }
   order.paymentStatus='pending';
   order.status='待付款';
   order.paymentMethod='Stripe';
@@ -9338,7 +9406,7 @@ function confirmCustomerCheckout(db, session, eventRecord) {
   order.paid = paid;
   order.paymentStatus = 'paid';
   order.paymentMethod = 'Stripe';
-  order.status = order.customPrintedFilm ? '已付款待设计确认' : '已付款待出库';
+  order.status = order.customPrintedFilm && !order.customProductionModel ? '已付款待设计确认' : '已付款待出库';
   order.stripeCheckoutSessionId = String(session.id || '');
   order.stripePaymentIntentId = String(session.payment_intent || '');
   order.paymentEnvironment = eventEnvironment;
@@ -9907,6 +9975,9 @@ async function api(req, res) {
         order.items[0].item=SOLAR_BRONZE_SKU;
         order.items[0].name=description;
         order.customProductionModel=SOLAR_BRONZE_SKU;
+        order.branchId='las-vegas';
+        order.warehouse='las-vegas';
+        order.fulfillmentBranchIds=['las-vegas'];
         order.customerEnteredAmount=false;
       }
       checkoutDb.salesOrders.push(order);
@@ -15630,6 +15701,11 @@ applyCustomerNumberRemoval();
 applyLasVegasLegacyBranchMigration();
 applyGmProCanonicalSkuMigration();
 applyArchitecturalFilmCatalogMigration();
+try {
+  applySolarBronzeLasVegasReceipt();
+} catch (error) {
+  console.error('Solar Bronze inventory receipt could not be recorded:', error.message);
+}
 applySantaMonicaFieldSalesProspectImport();
 applyLosAngelesChineseServiceShopImport();
 applyLasVegasFieldSalesProspectImport();
