@@ -19,10 +19,10 @@ assert(customer.includes('if(completed)clearPendingCheckoutReturn()'), 'checkout
 assert(customer.includes('checkoutReturnHandling=true'), 'parallel connectivity retries must not start duplicate reconciliation loops');
 assert(ordering.includes("window.addEventListener('pageshow',event=>"), 'Safari bfcache return must unlock the checkout UI');
 assert(ordering.includes('if(!event.persisted)return'), 'normal page loads must not reset an active checkout submission');
-assert.equal((ordering.match(/window\.location\.assign\(result\.checkoutUrl\)/g)||[]).length, 2, 'both dealer checkout redirects must use explicit navigation');
+assert.equal((ordering.match(/window\.location\.assign\(result\.checkoutUrl\)/g)||[]).length, 3, 'all dealer checkout redirects must use explicit navigation');
 assert.equal((customer.match(/window\.location\.assign\(result\.checkoutUrl\)/g)||[]).length, 2, 'both legacy checkout redirects must use explicit navigation');
 assert(css.includes('@keyframes checkout-return-spin'), 'mobile customers need visible progress during payment verification');
-assert(serviceWorker.includes("film-shop-checkout-recovery-20261118"), 'the mobile service worker cache must invalidate the old checkout scripts');
-assert(html.includes('/customer.js?v=31-architectural-catalog'), 'the customer portal must load the repaired checkout script without a stale browser cache');
+assert(serviceWorker.includes("quad-global-management-20261119"), 'the mobile service worker cache must invalidate the old checkout scripts');
+assert(html.includes('/customer.js?v=32-solar-bronze-link'), 'the customer portal must load the repaired checkout script without a stale browser cache');
 
 console.log('Customer mobile payment return tests passed: no homepage reset, resumable login, serialized reconciliation, Safari bfcache recovery, and cache invalidation.');
