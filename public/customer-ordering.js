@@ -213,7 +213,7 @@ window.addManualWrapColor = function () {
   const productionForm=document.getElementById('wrapProductionOrder');
   if(!productionForm.hidden){
     productionForm.scrollIntoView({behavior:'smooth',block:'center'});
-    productionForm.elements.vehicleYear.focus({preventScroll:true});
+    productionForm.requestSubmit();
     return;
   }
   if(!requireDealerForCatalogOrder('color-wrap'))return;
@@ -358,13 +358,8 @@ document.querySelector('.wrap-tools').after(document.querySelector('.wrap-manual
 document.querySelector('.wrap-manual').after(document.getElementById('wrapSelectedList'));
 document.querySelector('.wrap-manual').insertAdjacentHTML('afterend',`
   <form id="wrapProductionOrder" class="custom-wrap" hidden>
-    <div class="custom-wrap-heading"><span>MADE TO ORDER / 按单生产</span><h2></h2><p class="wrap-production-price" data-i18n-user-content></p></div>
-    <div class="custom-vehicle">
-      <input name="modelCode" type="hidden">
-      <label>Vehicle year / 年份<input name="vehicleYear" maxlength="20"></label>
-      <label>Vehicle make / 品牌<input name="vehicleMake" maxlength="100"></label>
-      <label>Vehicle model / 车型<input name="vehicleModel" maxlength="100"></label>
-    </div>
+    <div class="custom-wrap-heading"><h2 data-i18n-user-content></h2><p class="wrap-production-price" data-i18n-user-content></p></div>
+    <input name="modelCode" type="hidden">
     <button type="submit">进入 Stripe 安全付款</button>
     <p role="status" data-i18n-user-content></p>
   </form>`);
@@ -374,7 +369,10 @@ wrapProductionForm.addEventListener('submit',async event=>{
   const form=event.currentTarget;
   const button=form.querySelector('button');
   if(button.disabled)return;
-  if(!requireDealerForCatalogOrder('color-wrap'))return;
+  if(!requireDealerForCatalogOrder('color-wrap')){
+    window.quadResumeWrapPurchase=true;
+    return;
+  }
   button.disabled=true;
   const status=form.querySelector('[role="status"]');
   status.textContent=catalogLocale()==='zh-CN'?'正在建立安全付款…':'Opening secure payment…';
@@ -1011,6 +1009,9 @@ window.previewWindowFilmCheckout=window.showDealerCheckout;
 
 window.addEventListener('pageshow',event=>{
   if(!event.persisted)return;
+  const productionPayButton=wrapProductionForm.querySelector('button');
+  productionPayButton.disabled=false;
+  wrapProductionForm.querySelector('[role="status"]').textContent='';
   dealerCheckoutSubmitting=false;
   document.getElementById('dealerCheckout')?.classList.remove('checkout-processing');
   dealerCheckoutProgress(0);
@@ -1024,6 +1025,10 @@ login=async function(){
   if(token&&state&&window.quadResumeCustomWrapPayment){window.quadResumeCustomWrapPayment=false;window.showColorWrapCatalog();setTimeout(()=>window.submitCustomPrintedFilmPayment(),0);return}
   if(token&&state&&window.quadResumeDealerCheckout){window.quadResumeDealerCheckout=false;window.showDealerCheckout()}
   if(token&&state){const resumeCatalog=sessionStorage.getItem('quadCustomer.resumeCatalog');if(resumeCatalog){sessionStorage.removeItem('quadCustomer.resumeCatalog');openProductCategory(resumeCatalog)}}
+  if(token&&state&&window.quadResumeWrapPurchase){
+    window.quadResumeWrapPurchase=false;
+    if(!wrapProductionForm.hidden)wrapProductionForm.requestSubmit();
+  }
 };
 
 const showOrderCenterWithoutCheckout=window.showOrderCenter;

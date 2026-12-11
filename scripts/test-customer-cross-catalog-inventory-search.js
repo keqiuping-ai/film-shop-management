@@ -37,7 +37,7 @@ assert(ordering.includes('searchColorWrapInventory'));
 assert(ordering.includes("dataset.directSku=product.sku"));
 assert(ordering.includes("findBySku(state?.products||[],order.dataset.productSku,'ppf')"));
 assert(ordering.includes("findBySku(state?.products||[],quickOrder.dataset.productSku,'color-wrap')"));
-assert(html.indexOf('customer-catalog-utils.js?v=2-architectural-catalog') < html.indexOf('customer-ordering.js?v=71-satin-model-search'), 'catalog utility must load before ordering code');
+assert(html.indexOf('customer-catalog-utils.js?v=2-architectural-catalog') < html.indexOf('customer-ordering.js?v=72-dealer-direct-card'), 'catalog utility must load before ordering code');
 assert(i18n.includes('SEARCH OTHER IN-STOCK PPF MODELS'));
 assert(i18n.includes('SEARCH OTHER IN-STOCK COLOR-WRAP MODELS'));
 
