@@ -1,5 +1,12 @@
 [
   {
+    "code": "TPUQD-YMXL2018",
+    "name": "Satin Solar Bronze",
+    "finish": "satin",
+    "inventorySpecificationOnly": true,
+    "image": "/assets/wrap-colors-cropped/tpuqd-ymxl2018.jpg"
+  },
+  {
     "code": "TPUQD56",
     "name": "Ivory White",
     "finish": "gloss",

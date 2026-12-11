@@ -294,10 +294,17 @@ async function loadRealWrapColors() {
 
 function selectRealWrapSwatch(button,color) {
   document.querySelectorAll('.wrap-swatch').forEach(item=>item.classList.toggle('selected',item===button));
+  if(color.inventorySpecificationOnly){
+    const matches=(state?.products||[]).filter(product=>
+      [product.model,product.sku].some(value=>normalizeCatalogToken(value)===normalizeCatalogToken(color.code))
+      && catalogInventoryUtils().isAvailable(product,'color-wrap'));
+    fillQuickWrapOrder({code:color.code,name:color.name,finish:color.finish,product:matches.length===1?matches[0]:null,defaultSize:''});
+    return;
+  }
   fillQuickWrapOrder({code:color.code,name:color.name,finish:color.finish,color:'#777'});
 }
 
-function fillQuickWrapOrder({code,name,finish='库存型号',color='#888',product=null}) {
+function fillQuickWrapOrder({code,name,finish='库存型号',color='#888',product=null,defaultSize='1.52*18m'}) {
   const quickOrder=document.querySelector('.wrap-manual');
   document.getElementById('manualWrapCode').value=code;
   document.getElementById('manualWrapName').value=name;
@@ -306,11 +313,11 @@ function fillQuickWrapOrder({code,name,finish='库存型号',color='#888',produc
   if(product)quickOrder.dataset.productSku=product.sku;
   else delete quickOrder.dataset.productSku;
   const sizeSelect=document.getElementById('manualWrapSize');
-  const size=product?.specification||'1.52*18m';
+  const size=product?.specification||defaultSize;
   sizeSelect.innerHTML='';
   const option=document.createElement('option');
   option.value=size;
-  option.textContent=size;
+  option.textContent=size||sizeSelect.dataset.placeholder||'—';
   option.selected=true;
   sizeSelect.appendChild(option);
   document.getElementById('manualWrapSuggestions')?.classList.add('hidden');
@@ -938,6 +945,7 @@ const showOrderCenterWithoutCheckout=window.showOrderCenter;
 window.showOrderCenter=function(){document.getElementById('dealerCheckout')?.classList.add('hidden');showOrderCenterWithoutCheckout()};
 if(new URLSearchParams(location.search).get('preview')==='checkout-cn-v1') setTimeout(()=>showDealerCheckout(),0);
 if(new URLSearchParams(location.search).get('catalog')==='architectural-film') setTimeout(()=>showArchitecturalFilmCatalog(),0);
+if(new URLSearchParams(location.search).get('catalog')==='color-wrap') setTimeout(()=>showColorWrapCatalog(),0);
 
 const colorWrapVideo = document.querySelector('#orderCenter video source[src*="quad-color-wrap-loop-web.mp4"]')?.parentElement;
 if (colorWrapVideo) {
