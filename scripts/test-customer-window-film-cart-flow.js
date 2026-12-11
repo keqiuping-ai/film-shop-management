@@ -27,7 +27,7 @@ assert(customer.includes("title:'PAYMENT RECEIVED · CONFIRMING'"), 'delayed web
 
 assert(html.includes('/customer.css?v=47-architectural-catalog'));
 assert(html.includes('/customer.js?v=32-solar-bronze-link'));
-assert(html.includes('/customer-ordering.js?v=70-satin-production-checkout'));
+assert(html.includes('/customer-ordering.js?v=71-satin-model-search'));
 assert(html.includes('/customer-i18n.js?v=44-checkout-progress'));
 assert(sw.includes('quad-global-management-20261119'));
 

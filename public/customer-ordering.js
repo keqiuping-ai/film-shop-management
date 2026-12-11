@@ -236,8 +236,16 @@ window.addManualWrapColor = function () {
 
 window.searchWrapColors = function (query) {
   const normalized=query.trim().toLowerCase();
-  document.querySelectorAll('.wrap-swatch').forEach(item=>item.classList.toggle('hidden',Boolean(normalized)&&!item.textContent.toLowerCase().includes(normalized)));
+  const modelQuery=wrapModelSearchKey(query);
+  document.querySelectorAll('.wrap-swatch').forEach(item=>{
+    const matchesCode=modelQuery&&wrapModelSearchKey(item.querySelector('small')?.textContent).includes(modelQuery);
+    item.classList.toggle('hidden',Boolean(normalized)&&!matchesCode&&!item.textContent.toLowerCase().includes(normalized));
+  });
 };
+
+function wrapModelSearchKey(value) {
+  return String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+}
 
 let realWrapColors=[];
 let wrapColorImageObserver;
@@ -662,6 +670,26 @@ window.searchColorWrapInventory=function(value){
   document.getElementById('wrapProductionOrder').hidden=true;
   const quick=document.querySelector('.wrap-manual');delete quick.dataset.productSku;document.getElementById('manualWrapName').value='';document.getElementById('manualWrapSize').innerHTML='<option value="">选择后自动带入</option>';
   renderCatalogInventoryResults({value,kind:'color-wrap',resultsId:'manualWrapSuggestions',selectProduct:window.selectColorWrapInventoryProduct});
+  const query=wrapModelSearchKey(value);
+  if(!query)return;
+  const matches=realWrapColors.filter(color=>color.productionOrder&&
+    [color.code,color.name].some(term=>wrapModelSearchKey(term).includes(query)));
+  if(!matches.length)return;
+  const results=document.getElementById('manualWrapSuggestions');
+  results.querySelectorAll('.inventory-search-empty,.inventory-search-message').forEach(message=>message.remove());
+  for(const color of matches){
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='inventory-search-result';
+    button.setAttribute('data-i18n-user-content','');
+    button.innerHTML=`<b>${esc(color.code)}</b><span>${esc(color.name)} · ${color.productionOrder.meters} m</span><strong>$${color.productionOrder.amount.toFixed(2)}</strong>`;
+    button.onclick=()=>{
+      const swatch=document.querySelector('.wrap-swatch-grid').children[realWrapColors.indexOf(color)];
+      selectRealWrapSwatch(swatch,color);
+    };
+    results.prepend(button);
+  }
+  results.classList.remove('hidden');
 };
 window.selectColorWrapInventoryProduct=function(sku){
   const product=catalogInventoryUtils().findBySku(state?.products||[],sku,'color-wrap');
