@@ -64,7 +64,14 @@ const MEDIA_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
 const CUSTOM_PRINTED_FILM_SKU = 'CUSTOM-PRINTED-FILM';
 const SOLAR_BRONZE_SKU = 'TPUQD-YMXL2018';
 const SOLAR_BRONZE_REQUEST_ID = 'production-TPUQD-YMXL2018-20261211';
-const solarBronzeProductionOrdersInFlight = new Set();
+const customWrapColors = require('./public/assets/wrap-colors/custom-colors.json');
+const customWrapFinishes = [
+  { id:'gloss', en:'Custom Gloss', zh:'定制亮面', price:1000 },
+  { id:'matte', en:'Custom Matte', zh:'定制哑光', price:1200 },
+  { id:'silver-gloss', en:'Custom Silver Gloss', zh:'定制银底亮面', price:1200 }
+];
+const CUSTOM_WRAP_ROLL_METERS = 18;
+const customFilmCheckoutRequestsInFlight = new Set();
 const CUSTOMER_CODEX_GROUP_ID = 'customer-codex-room';
 const CUSTOMER_CODEX_USER = Object.freeze({
   id: 'customer-codex',
@@ -603,7 +610,7 @@ function portalCustomerSnapshot(db, customer) {
     reservedByKey.set(key, Number(reservedByKey.get(key) || 0) + Number(row.qty || 0));
   }
   const inventoryContext = { stockByKey, reservedByKey };
-  return { customer: { ...safePortalCustomer(customer), priceTierName: tier?.name || '批发价' }, tierProgress: portalCustomerTierProgress(db, customer), paymentEnvironment, unreadMessageCount, products: (db.products || []).filter(product => product.portalVisible !== false).map(product => portalProductForCustomer(db, product, customer, inventoryContext)), orders: orders.map(order => ({ id: order.id, orderNo: order.orderNo || '', date: order.date, status: order.status, paymentStatus: order.paymentStatus || '', items: salesOrderItems(order), subtotal: Number(order.subtotal || 0), shippingFee: Number(order.shippingFee || 0), salesTax: Number(order.salesTax || 0), checkoutTotal: Number(order.checkoutTotal || 0), fulfillment: order.fulfillment || '', customerDemand: order.customerDemand || '', shipping: order.shipping || '', shippingCarrier: order.shippingCarrier || '', trackingNo: order.trackingNo || '', paid: Number(order.paid || 0), paymentMethod: order.paymentMethod || '', createdAt: order.createdAt, updatedAt: order.updatedAt || '', portalMessages: order.portalMessages || [], attachments: order.portalAttachments || [], customPrintedFilm:order.customPrintedFilm === true, customPrintedFilmDescription:order.customPrintedFilmDescription || '', customPrintedFilmMeters:Number(order.customPrintedFilmMeters || 0), customPrintedFilmPattern:order.customPrintedFilmPattern || '', customPrintedFilmVehicle:order.customPrintedFilmVehicle || null })), warranties };
+  return { customer: { ...safePortalCustomer(customer), priceTierName: tier?.name || '批发价' }, tierProgress: portalCustomerTierProgress(db, customer), paymentEnvironment, unreadMessageCount, products: (db.products || []).filter(product => product.portalVisible !== false).map(product => portalProductForCustomer(db, product, customer, inventoryContext)), orders: orders.map(order => ({ id: order.id, orderNo: order.orderNo || '', date: order.date, status: order.status, paymentStatus: order.paymentStatus || '', items: salesOrderItems(order), subtotal: Number(order.subtotal || 0), shippingFee: Number(order.shippingFee || 0), salesTax: Number(order.salesTax || 0), checkoutTotal: Number(order.checkoutTotal || 0), fulfillment: order.fulfillment || '', customerDemand: order.customerDemand || '', shipping: order.shipping || '', shippingCarrier: order.shippingCarrier || '', trackingNo: order.trackingNo || '', paid: Number(order.paid || 0), paymentMethod: order.paymentMethod || '', createdAt: order.createdAt, updatedAt: order.updatedAt || '', portalMessages: order.portalMessages || [], attachments: order.portalAttachments || [], customPrintedFilm:order.customPrintedFilm === true, customPrintedFilmDescription:order.customPrintedFilmDescription || '', customPrintedFilmMeters:Number(order.customPrintedFilmMeters || 0), customPrintedFilmPattern:order.customPrintedFilmPattern || '', customPrintedFilmVehicle:order.customPrintedFilmVehicle || null, customWrapColor:order.customWrapColor || null })), warranties };
 }
 
 function seedDb() {
@@ -9367,11 +9374,12 @@ async function createCustomPrintedFilmStripeSession(req, db, customer, order, lo
   applyCustomerStripeFields(fields, customer, locale);
   const session = await createCustomerCheckoutSession(fields, customer, {
     idempotencyKey:customerCheckoutIdempotencyKey(customer.id, order.portalRequestId || order.id,
-      order.customProductionModel && Date.parse(order.checkoutExpiresAt)<=Date.now()
+      (order.customProductionModel || order.customWrapColor) && Date.parse(order.checkoutExpiresAt)<=Date.now()
         ? `custom-printed-film-${order.stripeCheckoutSessionId}` : 'custom-printed-film')
   });
   order.stripeCheckoutSessionId=String(session.id || '');
   order.checkoutUrl=String(session.url || '');
+  if (order.customWrapColor && session.expires_at) order.checkoutExpiresAt=new Date(Number(session.expires_at)*1000).toISOString();
   if(order.customProductionModel && session.expires_at) {
     order.checkoutExpiresAt=new Date(Number(session.expires_at)*1000).toISOString();
     for(const reservation of readDb().inventoryReservations.filter(row=>row.orderId===order.id&&row.status==='pending_payment')) {
@@ -9846,6 +9854,10 @@ async function api(req, res) {
     return send(res, 200, { token, customer: safePortalCustomer(customer) });
   }
 
+  if (req.method === 'GET' && url.pathname === '/api/customer/custom-colors') {
+    return send(res, 200, { colors:customWrapColors, finishes:customWrapFinishes, meters:CUSTOM_WRAP_ROLL_METERS });
+  }
+
   if (url.pathname.startsWith('/api/customer/')) {
     const customer = currentPortalCustomer(req, db);
     if (!customer) return send(res, 401, { error: 'Please log in to your customer account.' });
@@ -9895,15 +9907,23 @@ async function api(req, res) {
     }
     if (req.method === 'POST' && url.pathname === '/api/customer/custom-printed-film/checkout-session') {
       const body = await readBody(req);
+      const customColorCode = String(body.customColorCode || '').trim();
+      const fromSwatchBook = Boolean(customColorCode || body.customColorFinish);
+      const colorIndex = /^QD-\d{4}$/.test(customColorCode) ? Number(customColorCode.slice(3)) - 1 : -1;
+      const colorHex = customWrapColors[colorIndex];
+      const colorFinish = customWrapFinishes.find(finish => finish.id === body.customColorFinish);
+      if (fromSwatchBook && (!colorHex || !colorFinish || body.modelCode)) {
+        return send(res,400,{ error:'Choose a valid color code and finish.' });
+      }
       const modelCode = String(body.modelCode || '').trim();
       if (modelCode && modelCode !== SOLAR_BRONZE_SKU) return send(res,400,{ error:'This made-to-order model is unavailable.' });
       const fixedProduction = modelCode === SOLAR_BRONZE_SKU;
       const requestId = fixedProduction ? SOLAR_BRONZE_REQUEST_ID : String(body.requestId || '').trim().slice(0,120);
       if (!fixedProduction && requestId === SOLAR_BRONZE_REQUEST_ID) return send(res,400,{ error:'Please select the made-to-order model.' });
-      const description = fixedProduction ? `Satin Solar Bronze (${SOLAR_BRONZE_SKU})` : String(body.description || '').trim().replace(/\s+/g,' ').slice(0,500);
+      const description = fromSwatchBook ? `${customColorCode} ${colorFinish.en}` : fixedProduction ? `Satin Solar Bronze (${SOLAR_BRONZE_SKU})` : String(body.description || '').trim().replace(/\s+/g,' ').slice(0,500);
       const designNotes = String(body.designNotes || '').trim().slice(0,2000);
-      const meters = fixedProduction ? 18 : Math.round(Number(body.meters || 0) * 100) / 100;
-      const amount = fixedProduction ? 1200 : Math.round(Number(body.amount || 0) * 100) / 100;
+      const meters = fromSwatchBook ? CUSTOM_WRAP_ROLL_METERS : fixedProduction ? 18 : Math.round(Number(body.meters || 0) * 100) / 100;
+      const amount = fromSwatchBook ? colorFinish.price : fixedProduction ? 1200 : Math.round(Number(body.amount || 0) * 100) / 100;
       if (!requestId) return send(res,400,{ error:'The payment request ID is missing.' });
       if (!description) return send(res,400,{ error:'Enter a payment description.' });
       if (!Number.isFinite(meters) || meters <= 0 || meters > 1000) return send(res,400,{ error:'Printed length must be between 0.01 and 1,000 meters.' });
@@ -9916,14 +9936,15 @@ async function api(req, res) {
       })).filter(item=>item.url.startsWith(`${requestPublicBaseUrl(req)}/customer-media/`) || /^\/customer-media\/[a-zA-Z0-9._-]+$/.test(item.url));
       if ((Array.isArray(body.attachments) ? body.attachments : []).length !== attachments.length) return send(res,400,{ error:'One or more design attachments are invalid.' });
       const productionKey = `${customer.id}:${requestId}`;
-      if (fixedProduction && solarBronzeProductionOrdersInFlight.has(productionKey)) {
+      const guardedCheckout = fixedProduction || fromSwatchBook;
+      if (guardedCheckout && customFilmCheckoutRequestsInFlight.has(productionKey)) {
         return send(res,409,{ error:'Checkout is already opening. Please wait a moment before trying again.' });
       }
-      if (fixedProduction) solarBronzeProductionOrdersInFlight.add(productionKey);
+      if (guardedCheckout) customFilmCheckoutRequestsInFlight.add(productionKey);
       try {
-      const checkoutDb = fixedProduction ? readDb() : db;
+      const checkoutDb = guardedCheckout ? readDb() : db;
       const saveCheckout = (order, afterStripe=false) => {
-        if (!fixedProduction || !afterStripe) {
+        if (!guardedCheckout || !afterStripe) {
           writeDb(checkoutDb);
           return checkoutDb;
         }
@@ -9939,9 +9960,13 @@ async function api(req, res) {
       };
       const existing = (checkoutDb.salesOrders || []).find(order=>order.portalCustomerId===customer.id && order.portalRequestId===requestId);
       if (existing) {
+        if (Boolean(existing.customWrapColor) !== fromSwatchBook || (fromSwatchBook &&
+          (existing.customWrapColor.code !== customColorCode || existing.customWrapColor.finish !== colorFinish.id))) {
+          return send(res,409,{ error:'This payment request belongs to a different selection.' });
+        }
         if (String(existing.paymentStatus || '').toLowerCase() === 'paid') return send(res,409,{ error:'This custom printed film payment has already been paid.' });
         try {
-          if(fixedProduction && existing.checkoutUrl && Date.parse(existing.checkoutExpiresAt)>Date.now()) {
+          if(guardedCheckout && existing.checkoutUrl && Date.parse(existing.checkoutExpiresAt)>Date.now()) {
             return send(res,200,{orderId:existing.id,checkoutUrl:existing.checkoutUrl,total:amount,currency:'usd'});
           }
           const result = await createCustomPrintedFilmStripeSession(req,checkoutDb,customer,existing,body.locale);
@@ -9970,6 +9995,11 @@ async function api(req, res) {
         note:designNotes,customerDemand:demandLines.join('\n').slice(0,3000),portalCustomerId:customer.id,portalRequestId:requestId,portalSource:true,portalNew:true,portalAttachments:attachments,paymentTransactions:[],createdAt:now.toISOString(),updatedAt:now.toISOString(),
         customPrintedFilm:true,customerEnteredAmount:true,customPrintedFilmDescription:description,customPrintedFilmMeters:meters,customPrintedFilmPattern:pattern,customPrintedFilmVehicle:vehicle,customPrintedFilmDesignNotes:designNotes
       };
+      if (fromSwatchBook) {
+        order.customerEnteredAmount=false;
+        order.customWrapColor={code:customColorCode, hex:colorHex, finish:colorFinish.id, specification:`1.52 m × ${meters} m`};
+        order.items[0].name=`${description} · ${order.customWrapColor.specification}`;
+      }
       if(fixedProduction){
         order.item=SOLAR_BRONZE_SKU;
         order.items[0].item=SOLAR_BRONZE_SKU;
@@ -9994,7 +10024,7 @@ async function api(req, res) {
         return send(res,502,{ error:order.paymentError,code:'STRIPE_CHECKOUT_FAILED' });
       }
       } finally {
-        if (fixedProduction) solarBronzeProductionOrdersInFlight.delete(productionKey);
+        if (guardedCheckout) customFilmCheckoutRequestsInFlight.delete(productionKey);
       }
     }
     if (req.method === 'POST' && url.pathname === '/api/customer/checkout-session') {

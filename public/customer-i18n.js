@@ -521,7 +521,7 @@
     '重点部位保护膜':'HIGH-IMPACT AREA PROTECTION','游艇表面保护膜':'YACHT SURFACE PROTECTION',
     '具体型号':'MODEL','请选择具体型号':'SELECT MODEL','规格':'SIZE','请选择规格':'SELECT SIZE','数量':'QTY',
     '＋ 添加另一个型号':'＋ ADD ANOTHER MODEL','选择此产品':'SELECT THIS PRODUCT','查看购物车并去结账 →':'VIEW CART & CHECK OUT →',
-    '改色膜产品订购页':'COLOR WRAP ORDERING','选择改色膜颜色':'SELECT COLOR WRAP','全部':'ALL','亮光':'GLOSS','缎面':'SATIN','哑光':'MATTE',
+    '改色膜产品订购页':'COLOR WRAP ORDERING','选择改色膜颜色':'SELECT COLOR WRAP','全部':'ALL','亮光':'GLOSS','缎面':'SATIN','哑光':'MATTE','自选颜色':'Custom Colors',
     '搜索型号或颜色名称':'SEARCH MODEL OR COLOR','加入选色清单':'ADD TO SELECTION','下一步：核对订单 →':'NEXT: REVIEW ORDER →',
     '定制彩绘膜':'CUSTOM PRINTED WRAP','选择图片或设计文件':'SELECT IMAGE OR DESIGN FILE',
     '定制付款':'CUSTOM PAYMENT','彩绘膜与定金付款':'CUSTOM PRINTED FILM & DEPOSIT PAYMENT',

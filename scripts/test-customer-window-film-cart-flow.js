@@ -26,9 +26,9 @@ assert(customer.includes("title:'PAYMENT CONFIRMED'"), 'confirmed payment copy m
 assert(customer.includes("title:'PAYMENT RECEIVED · CONFIRMING'"), 'delayed webhook confirmation must be explicit');
 
 assert(html.includes('/customer.css?v=47-architectural-catalog'));
-assert(html.includes('/customer.js?v=32-solar-bronze-link'));
-assert(html.includes('/customer-ordering.js?v=72-dealer-direct-card'));
-assert(html.includes('/customer-i18n.js?v=44-checkout-progress'));
+assert(html.includes('/customer.js?v=33-custom-color-orders'));
+assert(html.includes('/customer-ordering.js?v=73-custom-color-picker'));
+assert(html.includes('/customer-i18n.js?v=45-custom-colors'));
 assert(sw.includes('quad-global-management-20261119'));
 
 console.log('Customer window-film cart flow tests passed: click lock, row reuse, cart scroll, compact feedback, and Stripe return routing.');

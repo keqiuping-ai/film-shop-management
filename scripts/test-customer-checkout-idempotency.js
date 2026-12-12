@@ -232,6 +232,35 @@ async function run() {
     assert.equal(bronzeReceipts[0].type,'in');
     assert.equal(bronzeReceipts[0].qty,1);
 
+    const colorCatalog = await request('/api/customer/custom-colors');
+    assert.equal(colorCatalog.response.status,200);
+    assert.equal(colorCatalog.body.colors.length,2000);
+    assert.equal(colorCatalog.body.colors[14],'554033');
+    assert.deepEqual(colorCatalog.body.finishes.map(({id, price})=>[id,price]),[['gloss',1000],['matte',1200],['silver-gloss',1200]]);
+    const colorCheckout = (code, finish, requestId, headers=customerHeaders) => request('/api/customer/custom-printed-film/checkout-session', {
+      method:'POST', headers,
+      body:JSON.stringify({customColorCode:code,customColorFinish:finish,requestId,amount:1,meters:2})
+    });
+    assert.equal((await colorCheckout('QD-0015','matte','no-login',{'Content-Type':'application/json'})).response.status,401);
+    assert.equal((await colorCheckout('QD-2001','matte','invalid-color')).response.status,400);
+    const glossCheckout = await colorCheckout('QD-0015','gloss','custom-gloss-test');
+    assert.equal(glossCheckout.response.status,201,JSON.stringify(glossCheckout.body));
+    assert.equal(glossCheckout.body.total,1000);
+    const swatchCheckout = await colorCheckout('QD-0015','matte','custom-swatch-test');
+    assert.equal(swatchCheckout.response.status,201,JSON.stringify(swatchCheckout.body));
+    assert.equal(swatchCheckout.body.total,1200);
+    assert.equal(lastStripeFields['line_items[0][price_data][unit_amount]'],'120000');
+    const beforeSwatchRetry = stripePostCount;
+    const swatchRetry = await colorCheckout('QD-0015','matte','custom-swatch-test');
+    assert.equal(swatchRetry.body.orderId, swatchCheckout.body.orderId);
+    assert.equal(stripePostCount,beforeSwatchRetry);
+    assert.equal((await colorCheckout('QD-0015','silver-gloss','custom-swatch-test')).response.status,409);
+    db = JSON.parse(fs.readFileSync(path.join(dataDir,'db.json'),'utf8'));
+    const swatchOrder = db.salesOrders.find(row=>row.id===swatchCheckout.body.orderId);
+    assert.deepEqual(swatchOrder.customWrapColor,{code:'QD-0015',hex:'554033',finish:'matte',specification:'1.52 m × 18 m'});
+    assert.equal(swatchOrder.customPrintedFilmMeters,18);
+    assert.equal(db.inventoryReservations.filter(row=>row.orderId===swatchOrder.id).length,0);
+
     const orderingSource = fs.readFileSync(path.join(root,'public/customer-ordering.js'),'utf8');
     const customerSource = fs.readFileSync(path.join(root,'public/customer.js'),'utf8');
     const serverSource = fs.readFileSync(path.join(root,'server.js'),'utf8');
