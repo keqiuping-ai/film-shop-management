@@ -64,6 +64,8 @@ const MEDIA_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
 const CUSTOM_PRINTED_FILM_SKU = 'CUSTOM-PRINTED-FILM';
 const SOLAR_BRONZE_SKU = 'TPUQD-YMXL2018';
 const SOLAR_BRONZE_REQUEST_ID = 'production-TPUQD-YMXL2018-20261211';
+const { pdfFor: rollProductionPdf } = require('./lib/roll-production');
+const ownerGrantedPermissions = ['websiteMessagesReceive', 'wrapProductionView', 'wrapProductionPrint'];
 const customWrapColors = require('./public/assets/wrap-colors/custom-colors.json');
 const customWrapFinishes = [
   { id:'gloss', en:'Custom Gloss', zh:'定制亮面', price:1000 },
@@ -2111,6 +2113,8 @@ function defaultPermissions(role) {
     fullFinanceView: false,
     usersManage: false,
     websiteMessagesReceive: false,
+    wrapProductionView: false,
+    wrapProductionPrint: false,
     customerCodexChat: false,
     aiRulesEdit: false,
     settingsEdit: false
@@ -2118,7 +2122,7 @@ function defaultPermissions(role) {
   const all = Object.fromEntries(Object.keys(none).map(k => [k, true]));
   const byRole = {
     owner: all,
-    manager: { ...all, fieldSalesManage: false, customerCodexChat: false, websiteMessagesReceive: false },
+    manager: { ...all, fieldSalesManage: false, customerCodexChat: false, websiteMessagesReceive: false, wrapProductionView: false, wrapProductionPrint: false },
     frontdesk: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true },
     sales: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true, fieldSalesView: true, fieldSalesEdit: true },
     clerk: { ...none, jobsView: true, jobsCreate: true, jobsEdit: true, pricingView: true, inventoryView: true, ordersView: true, ordersEdit: true, shipmentsView: true, shipmentsEdit: true, schedulesView: true, schedulesEdit: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, expensesView: true, expensesEdit: true, reimbursementsView: true, reimbursementsCreate: true },
@@ -2333,6 +2337,9 @@ function sanitizeDbForUser(db, user, options = {}) {
     products: p.inventoryView || p.ordersEdit || p.portalCustomersView || p.portalCustomersEdit || p.portalPricingEdit ? productsForUser(db, user, canSeeCosts) : [],
     priceRules: p.pricingView ? db.priceRules.map(rule => canSeeCosts ? rule : { ...rule, materialCost: 0 }) : [],
     jobs: p.jobsView || p.jobsEdit || p.jobsDelete ? branchVisibleRecords(db, user, db.jobs).map(job => sanitizeJob(job, p, canSeeCosts)) : [],
+    wrapProductionOrders: p.wrapProductionView || p.wrapProductionPrint
+      ? (db.salesOrders || []).filter(order => productionOrderVisible(db, user, order)).map(productionOrderDetails)
+      : [],
     salesOrders: p.ordersView ? salesOrdersForUser(db, user).map(order => sanitizeSalesOrder(order, p)) : [],
     portalCustomers: p.portalCustomersView || p.portalCustomersEdit || p.portalPricingEdit ? (db.portalCustomers || []).map(customer => ({ ...safePortalCustomer(customer), tierProgress: portalCustomerTierProgress(db, customer) })) : [],
     portalPriceTiers: p.portalCustomersView || p.portalCustomersEdit || p.portalPricingEdit ? (db.portalPriceTiers || defaultPortalPriceTiers()) : [],
@@ -3471,6 +3478,30 @@ function salesOrderOwnedByUser(order, user) {
 function salesOrdersForUser(db, user) {
   return branchVisibleRecords(db, user, db.salesOrders || [])
     .filter(order => salesOrderOwnedByUser(order, user));
+}
+
+function productionOrderVisible(db, user, order) {
+  if (!order?.customWrapColor || order.paymentEnvironment === 'test') return false;
+  // Checkout creates unassigned orders. These are shared with authorized production staff.
+  if (!order.branchId && !order.fulfillmentBranchIds?.length) return true;
+  return branchVisibleRecords(db, user, [order]).length > 0;
+}
+
+function productionOrderDetails(order) {
+  const { code, finish } = order.customWrapColor;
+  const shipping = order.shippingAddress;
+  const qty = Number(order.items?.[0]?.qty || order.qty || 0);
+  const ready = order.paymentStatus === 'paid'
+    && !/取消|退款|已出库|已发货|已完成|cancel|refund|shipped|complete/i.test(String(order.status || ''))
+    && Number.isSafeInteger(qty) && qty > 0
+    && customWrapFinishes.some(entry => entry.id === finish)
+    && /^QD-\d{4}$/.test(code) && Boolean(customWrapColors[Number(code.slice(3)) - 1]);
+  return {
+    id: order.id, orderNo: order.orderNo || order.id, branchId: order.branchId,
+    customer: order.customer, ageKey: order.createdAt || order.date,
+    destinationRegion: (shipping?.city && shipping?.state && [shipping.city, shipping.state, shipping.country].filter(Boolean).join(', ')) || order.destinationRegion || '',
+    status: order.status || order.paymentStatus, qty, code, finish, ready
+  };
 }
 
 function canAccessSalesOrderRecord(db, user, order) {
@@ -10807,6 +10838,33 @@ async function api(req, res) {
     return openEventStream(req, res, user);
   }
 
+  if (['GET', 'POST'].includes(req.method) && url.pathname === '/api/roll-production/artwork') {
+    if (!canAccess(user, 'wrapProductionPrint')) return send(res, 403, { error: '当前账号没有生成生产稿的权限' });
+    const orderId = url.searchParams.get('orderId');
+    let order = null;
+    if (orderId !== null) {
+      const record = (db.salesOrders || []).find(row => row.id === orderId);
+      if (!productionOrderVisible(db, user, record)) return send(res, 404, { error: '找不到可访问的定制膜订单' });
+      order = productionOrderDetails(record);
+      if (!order.ready) return send(res, 409, { error: '该订单当前无法生成生产稿，请先核对订单状态' });
+    }
+    if (req.method === 'GET') return send(res, 200, { order });
+
+    const body = await readBody(req);
+    if (!body || typeof body !== 'object') return send(res, 400, { error: '生产稿参数无效' });
+    const code = order?.code ?? body.code;
+    const finish = order?.finish ?? body.finish;
+    const colorIndex = typeof code === 'string' && /^QD-\d{4}$/.test(code) ? Number(code.slice(3)) - 1 : -1;
+    const hex = customWrapColors[colorIndex];
+    if (!hex || !customWrapFinishes.some(entry => entry.id === finish) || !['test', 'full', 'scaled'].includes(body.mode)) {
+      return send(res, 400, { error: '请核对色号、工艺和输出尺寸' });
+    }
+    return send(res, 200, rollProductionPdf({
+      width: 1510, length: body.mode === 'test' ? 500 : 18000, hex,
+      unit: body.mode === 'full' ? 4 : 1, scale: body.mode === 'scaled' ? 10 : 1
+    }), 'application/pdf');
+  }
+
   if (req.method === 'GET' && url.pathname === '/api/bootstrap') {
     return send(res, 200, { user: safeUser(user), data: sanitizeDbForUser(db, user), revision: databaseRevision() }, undefined, req);
   }
@@ -14794,7 +14852,9 @@ async function api(req, res) {
       item.branchIds = [...new Set([item.defaultBranchId, ...(Array.isArray(item.branchIds) ? item.branchIds : [])].map(value => String(value || '').trim()).filter(Boolean))];
       if (item.branchIds.some(branchId => !customerBranches(db).some(branch => branch.id === branchId))) return send(res, 400, { error: '员工分店权限中包含不存在的分店' });
       item.permissions = { ...defaultPermissions(item.role), ...(body.permissions || {}) };
-      item.permissions.websiteMessagesReceive = user.role === 'owner' && body.permissions?.websiteMessagesReceive === true;
+      for (const key of ownerGrantedPermissions) {
+        item.permissions[key] = user.role === 'owner' && body.permissions?.[key] === true;
+      }
       if (user.role === 'owner') {
         item.employmentDocuments = [];
         normalizeEmploymentVerification(item, body);
@@ -15036,6 +15096,12 @@ async function api(req, res) {
     if (collection === 'users' && db[collection][idx].role === 'owner') {
       return send(res, 400, { error: '老板账号受保护，不能在员工权限里修改。请到设置里修改老板自己的邮箱和密码。' });
     }
+    if (collection === 'users' && user.role !== 'owner') {
+      const existing = db[collection][idx];
+      if (existing.permissions?.wrapProductionView === true || existing.permissions?.wrapProductionPrint === true) {
+        return send(res, 403, { error: '只有老板账号可以编辑已获生产授权的员工账号' });
+      }
+    }
     const next = { ...db[collection][idx], ...body, id: recordId };
     if (collection === 'customerConversations' || collection === 'prospects') {
       // Profile saves are not message writes: an older open browser must not roll
@@ -15046,6 +15112,7 @@ async function api(req, res) {
       }
     }
     if (collection === 'users') {
+      if (next.role === 'owner') return send(res, 400, { error: '员工账号不能设为老板账号' });
       if (includesEmploymentVerificationInput(body) && user.role !== 'owner') return send(res, 403, { error: '只有老板账号可以管理法定姓名和 I-9 资料' });
       const error = validateUserInput(db, next, recordId, false, body);
       if (error) return send(res, 400, { error });
@@ -15057,10 +15124,10 @@ async function api(req, res) {
       if (body.password) next.passwordHash = hashPassword(body.password);
       delete next.password;
       next.permissions = { ...defaultPermissions(next.role), ...(body.permissions || {}) };
-      const canChangeWebsiteMessages = user.role === 'owner' && typeof body.permissions?.websiteMessagesReceive === 'boolean';
-      next.permissions.websiteMessagesReceive = canChangeWebsiteMessages
-        ? body.permissions.websiteMessagesReceive
-        : db[collection][idx].permissions?.websiteMessagesReceive === true;
+      for (const key of ownerGrantedPermissions) {
+        const canChange = user.role === 'owner' && typeof body.permissions?.[key] === 'boolean';
+        next.permissions[key] = canChange ? body.permissions[key] : db[collection][idx].permissions?.[key] === true;
+      }
       if (user.role === 'owner') {
         next.employmentDocuments = Array.isArray(db[collection][idx].employmentDocuments) ? db[collection][idx].employmentDocuments : [];
         normalizeEmploymentVerification(next, body);

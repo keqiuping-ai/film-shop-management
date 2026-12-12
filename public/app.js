@@ -808,7 +808,7 @@ const pagePermissions = {
   prospects: 'prospectsView',
   leads: 'leadsView',
   orders: 'ordersView',
-  rollProduction: ['ordersView', 'inventoryView'],
+  rollProduction: ['wrapProductionView', 'wrapProductionPrint'],
   portalCustomers: ['portalCustomersView', 'portalCustomersEdit', 'portalPricingEdit'],
   shipments: 'shipmentsView',
   schedules: 'schedulesView',
@@ -847,6 +847,7 @@ const writePermissions = {
   users: 'usersManage'
 };
 
+const ownerGrantedPermissions = ['websiteMessagesReceive', 'wrapProductionView', 'wrapProductionPrint'];
 const permissionLabels = [
   ['jobsView', '浏览施工订单', 'Browse job orders'],
   ['jobsCreate', '新增施工订单', 'Create job orders'],
@@ -894,6 +895,8 @@ const permissionLabels = [
   ['reportsView', '查看报表', 'View reports'],
   ['fullFinanceView', '查看完整财报/成本/利润', 'View full financials / costs / profit'],
   ['usersManage', '管理员工账号和权限', 'Manage users and permissions'],
+  ['wrapProductionView', '查看定制膜生产订单', 'View custom wrap production orders'],
+  ['wrapProductionPrint', '生成生产打印稿（含查看订单）', 'Generate production artwork (includes order access)'],
   ['websiteMessagesReceive', '接收网站客户留言（查看、提醒和回复）', 'Receive website customer messages (view, notifications, and replies)'],
   ['customerCodexChat', '允许与客服 Codex 沟通', 'Communicate with Customer Service Codex'],
   ['aiRulesEdit', '管理AI客服（含API、自动回复和全部规则）', 'Manage AI service, API, auto reply, and all rules'],
@@ -5956,28 +5959,18 @@ function customerNurtureView() {
 const views = {
   rollProduction() {
     const zh = lang === 'zh';
-    const tool = `<a class="btn primary" href="/roll-production.html" target="_blank" rel="noopener">${zh ? '按色号手动出稿' : 'Generate artwork by color code'}</a>`;
+    const canPrint = hasPerm('wrapProductionPrint');
+    const tool = canPrint ? `<a class="btn primary" href="/roll-production.html" target="_blank" rel="noopener">${zh ? '按色号手动出稿' : 'Generate artwork by color code'}</a>` : '';
     const finishes = zh ? {gloss:'定制亮面',matte:'定制哑光','silver-gloss':'定制银底亮面'} : {gloss:'Custom Gloss',matte:'Custom Matte','silver-gloss':'Custom Silver Gloss'};
-    const jobs = branchScopedRows(state.salesOrders || []).filter(order => order.customWrapColor && order.paymentEnvironment !== 'test')
-      .sort((a,b) => String(b.createdAt || b.date).localeCompare(String(a.createdAt || a.date)));
-    const rows = jobs.map(order => {
-      const color = order.customWrapColor;
-      const shipping = order.shippingAddress;
-      const destination = (shipping?.city && shipping?.state && [shipping.city, shipping.state, shipping.country].filter(Boolean).join(', '))
-        || order.destinationRegion || (order.customerAddress
-          ? (zh ? '见订单地址，待确认' : 'See order address, confirm destination')
-          : (zh ? '待确认' : 'To confirm'));
-      const orderNo = order.orderNo || order.id;
-      const qty = Number(order.items?.[0]?.qty || order.qty || 0);
-      const ready = order.paymentStatus === 'paid' && !/取消|退款|已出库|已发货|已完成|cancel|refund|shipped|complete/i.test(String(order.status || ''));
-      const reference = new URLSearchParams({code:color.code,finish:color.finish,reference:orderNo,rolls:String(qty)});
-      return `<tr><td>${escapeHtml(orderNo)}</td><td>${escapeHtml(order.customer)}</td>
-        <td>${escapeHtml(destination)}</td><td>${escapeHtml(color.code)} · ${escapeHtml(finishes[color.finish] || color.finish)}</td><td>${qty}</td>
-        <td>${escapeHtml(order.status || order.paymentStatus)}</td><td>${ready && finishes[color.finish] && qty > 0
-          ? `<a class="btn" href="/roll-production.html?${escapeHtml(reference.toString())}" target="_blank" rel="noopener">${zh ? '打开订单打印稿' : 'Open order artwork'}</a>` : '—'}</td></tr>`;
-    }).join('');
+    const jobs = [...branchScopedRows(state.wrapProductionOrders || [])]
+      .sort((a, b) => String(b.ageKey).localeCompare(String(a.ageKey)));
+    const rows = jobs.map(order => `<tr><td>${escapeHtml(order.orderNo)}</td><td>${escapeHtml(order.customer)}</td>
+      <td>${escapeHtml(order.destinationRegion || (zh ? '待确认' : 'To confirm'))}</td>
+      <td>${escapeHtml(order.code)} · ${escapeHtml(finishes[order.finish] || order.finish)}</td><td>${order.qty}</td>
+      <td>${escapeHtml(order.status)}</td><td>${canPrint && order.ready
+        ? `<a class="btn" href="/roll-production.html?orderId=${encodeURIComponent(order.id)}" target="_blank" rel="noopener">${zh ? '打开订单打印稿' : 'Open order artwork'}</a>` : '—'}</td></tr>`).join('');
     return `<section class="panel"><div class="panel-head"><h3>${zh ? '定制膜订单' : 'Custom wrap orders'}</h3>${tool}</div>
-      <p class="note">${zh ? '订单自动同步。已付款的订单可打开打印稿。每份整卷稿对应一卷，按订单卷数核对打印份数。' : 'Orders sync automatically. Open artwork for paid orders. Each full-roll file covers one roll. Match the print copies to the order quantity.'}</p>
+      <p class="note">${zh ? '订单自动同步。有出稿权限的员工可打开已付款订单的打印稿。每份整卷稿对应一卷，按订单卷数核对打印份数。' : 'Orders sync automatically. Authorized staff can open artwork for paid orders. Each full-roll file covers one roll. Match the print copies to the order quantity.'}</p>
       <div class="table-wrap"><table><thead><tr>${(zh ? ['订单号','客户','收货地区','色号与工艺','卷数','订单状态','打印稿'] : ['Order #','Customer','Destination','Color & finish','Rolls','Status','Artwork']).map(label=>`<th>${label}</th>`).join('')}</tr></thead>
       <tbody>${rows || `<tr><td colspan="7">${zh ? '当前范围内暂无定制膜订单' : 'No custom wrap orders in this scope'}</td></tr>`}</tbody></table></div></section>`;
   },
@@ -13346,7 +13339,7 @@ function permissionEditor(permissions) {
   return `<div class="wide" style="margin-top:16px">
     <h4 style="margin:0 0 10px">${lang === 'zh' ? '权限设置' : 'Permissions'}</h4>
     <div class="permission-grid">
-      ${permissionLabels.filter(([key]) => key !== 'websiteMessagesReceive' || user?.role === 'owner').map(([key, zh, en]) => `
+      ${permissionLabels.filter(([key]) => !ownerGrantedPermissions.includes(key) || user?.role === 'owner').map(([key, zh, en]) => `
         <label class="check-row">
           <input type="checkbox" data-permission="${key}" ${permissions[key] ? 'checked' : ''} />
           <span>${lang === 'zh' ? zh : en}</span>
@@ -13364,7 +13357,7 @@ function readPermissions() {
 function applyRolePermissions(role) {
   const permissions = roleDefaultPermissions(role);
   document.querySelectorAll('[data-permission]').forEach(input => {
-    if (input.dataset.permission === 'websiteMessagesReceive') return;
+    if (ownerGrantedPermissions.includes(input.dataset.permission)) return;
     input.checked = Boolean(permissions[input.dataset.permission]);
   });
 }
@@ -13374,7 +13367,7 @@ function roleDefaultPermissions(role) {
   const all = Object.fromEntries(permissionLabels.map(([key]) => [key, true]));
   const byRole = {
     owner: all,
-    manager: { ...all, fieldSalesManage: false, customerCodexChat: false, websiteMessagesReceive: false },
+    manager: { ...all, fieldSalesManage: false, customerCodexChat: false, websiteMessagesReceive: false, wrapProductionView: false, wrapProductionPrint: false },
     frontdesk: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true },
     sales: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true, fieldSalesView: true, fieldSalesEdit: true },
     clerk: { ...none, jobsView: true, jobsCreate: true, jobsEdit: true, pricingView: true, inventoryView: true, ordersView: true, ordersEdit: true, shipmentsView: true, shipmentsEdit: true, schedulesView: true, schedulesEdit: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, expensesView: true, expensesEdit: true, reimbursementsView: true, reimbursementsCreate: true },

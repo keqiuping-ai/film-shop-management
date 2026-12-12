@@ -271,6 +271,57 @@ async function run() {
     assert.match(swatchOrder.orderNo,/^SO-\d{8}-HQ-/);
     assert.equal(db.inventoryReservations.filter(row=>row.orderId===swatchOrder.id).length,0);
 
+    const artworkPath = '/api/roll-production/artwork';
+    const body = JSON.stringify({code:'QD-0015', finish:'matte', mode:'full'});
+    const productionRequest = (headers, suffix = '') => request(artworkPath + suffix, {method:'POST', headers, body});
+    assert.equal((await productionRequest({})).response.status, 401);
+    assert.equal((await productionRequest(customerHeaders)).response.status, 401);
+    assert.equal((await productionRequest(adminHeaders, '?orderId=' + swatchOrder.id)).response.status, 404, 'Test orders stay out of the production queue');
+
+    // Simulate a live paid custom order in the disposable test database.
+    swatchOrder.paymentEnvironment = 'live';
+    swatchOrder.paymentStatus = 'paid';
+    swatchOrder.status = '待生产';
+    swatchOrder.items[0].qty = 2;
+    fs.writeFileSync(path.join(dataDir,'db.json'), JSON.stringify(db));
+    const orderQuery = '?orderId=' + swatchOrder.id;
+    const staffEmail = 'wrap-staff@example.test';
+    const password = 'TestWrap123!';
+    const create = await request('/api/users', {
+      method:'POST', headers:adminHeaders,
+      body:JSON.stringify({name:'Wrap Staff', email:staffEmail, password, role:'installer', defaultBranchId:'las-vegas', permissions:{wrapProductionView:true}})
+    });
+    assert.equal(create.response.status, 200);
+    const staffId = create.body.users.find(row => row.email === staffEmail).id;
+    const staffLogin = await request('/api/login', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:staffEmail, password})
+    });
+    assert.equal(staffLogin.response.status, 200);
+    const staffHeaders = {'Content-Type':'application/json', Authorization:'Bearer ' + staffLogin.body.token};
+    const bootstrap = await request('/api/bootstrap', {headers:staffHeaders});
+    assert.equal(bootstrap.body.data.salesOrders.length, 0);
+    const projected = bootstrap.body.data.wrapProductionOrders.find(row => row.id === swatchOrder.id);
+    assert(projected?.ready);
+    assert.equal(projected.qty, 2);
+    assert(!Object.hasOwn(projected, 'customerAddress'));
+    assert.equal((await productionRequest(staffHeaders, orderQuery)).response.status, 403);
+    const setPrint = async allowed => {
+      const updated = await request('/api/users/' + staffId, {
+        method:'PUT', headers:adminHeaders, body:JSON.stringify({permissions:{wrapProductionView:true,wrapProductionPrint:allowed}})
+      });
+      assert.equal(updated.response.status, 200);
+    };
+    await setPrint(true);
+    const details = await request(artworkPath + orderQuery, {headers:staffHeaders});
+    assert.equal(details.body.order.code, 'QD-0015');
+    const pdf = await fetch('http://127.0.0.1:' + appPort + artworkPath + orderQuery, {
+      method:'POST', headers:staffHeaders, body:JSON.stringify({code:'QD-0100',finish:'gloss',mode:'full'})
+    });
+    assert.equal(pdf.status, 200);
+    assert.match(await pdf.text(), /0\.33333333 0\.25098039 0\.20000000 scn/, 'PDF uses the real order color instead of request data');
+    await setPrint(false);
+    assert.equal((await productionRequest(staffHeaders, orderQuery)).response.status, 403, 'Revocation applies to an already signed-in session');
+
     const orderingSource = fs.readFileSync(path.join(root,'public/customer-ordering.js'),'utf8');
     const customerSource = fs.readFileSync(path.join(root,'public/customer.js'),'utf8');
     const serverSource = fs.readFileSync(path.join(root,'server.js'),'utf8');
