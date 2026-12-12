@@ -9855,12 +9855,17 @@ async function api(req, res) {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/customer/custom-colors') {
-    return send(res, 200, { colors:customWrapColors, finishes:customWrapFinishes, meters:CUSTOM_WRAP_ROLL_METERS });
+    return send(res, 200, { colors:customWrapColors, finishes:customWrapFinishes.map(({ id, en, zh }) => ({ id, en, zh })), meters:CUSTOM_WRAP_ROLL_METERS });
   }
 
   if (url.pathname.startsWith('/api/customer/')) {
     const customer = currentPortalCustomer(req, db);
     if (!customer) return send(res, 401, { error: 'Please log in to your customer account.' });
+    if (req.method === 'GET' && url.pathname === '/api/customer/custom-color-price') {
+      const finish = customWrapFinishes.find(entry => entry.id === url.searchParams.get('finish'));
+      if (!finish) return send(res,400,{ error:'Choose a valid finish.' });
+      return send(res,200,{ price:finish.price, currency:'USD' });
+    }
     if (req.method === 'GET' && url.pathname === '/api/customer/bootstrap') return send(res, 200, portalCustomerSnapshot(db, customer), undefined, req);
     if (req.method === 'POST' && url.pathname === '/api/customer/logout') return send(res, 200, { ok: true });
     if (req.method === 'POST' && url.pathname === '/api/customer/delivery-profile') {

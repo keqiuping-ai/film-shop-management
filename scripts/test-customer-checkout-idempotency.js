@@ -236,7 +236,16 @@ async function run() {
     assert.equal(colorCatalog.response.status,200);
     assert.equal(colorCatalog.body.colors.length,2000);
     assert.equal(colorCatalog.body.colors[14],'554033');
-    assert.deepEqual(colorCatalog.body.finishes.map(({id, price})=>[id,price]),[['gloss',1000],['matte',1200],['silver-gloss',1200]]);
+    assert.deepEqual(colorCatalog.body.finishes.map(({id})=>id),['gloss','matte','silver-gloss']);
+    assert(colorCatalog.body.finishes.every(finish=>!Object.hasOwn(finish,'price')));
+    const priceUrl = '/api/customer/custom-color-price?finish=';
+    assert.equal((await request(priceUrl+'gloss')).response.status,401);
+    for (const [finish, price] of [['gloss',1000],['matte',1200],['silver-gloss',1200]]) {
+      const quote = await request(priceUrl+finish,{headers:customerHeaders});
+      assert.equal(quote.response.status,200);
+      assert.deepEqual(quote.body,{price,currency:'USD'});
+      assert.equal(quote.response.headers.get('cache-control'),'no-store');
+    }
     const colorCheckout = (code, finish, requestId, headers=customerHeaders) => request('/api/customer/custom-printed-film/checkout-session', {
       method:'POST', headers,
       body:JSON.stringify({customColorCode:code,customColorFinish:finish,requestId,amount:1,meters:2})

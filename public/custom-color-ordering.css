@@ -72,3 +72,22 @@
   cursor: pointer;
 }
 .custom-color-back:hover { background: #eef0ec; }
+
+.custom-color-description { flex: 1 1 calc(100% - 130px); min-width: 0; }
+.custom-color-description p { margin: 10px 0 0; }
+.custom-color-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.custom-color-finishes { display: flex; flex-wrap: wrap; gap: 8px; }
+.custom-color-finishes button {
+  padding: 9px 14px;
+  border: 1px solid #a4aaa1;
+  background: #fff;
+  color: #101212;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.custom-color-finishes button[aria-pressed="true"] { background: #111; border-color: #111; color: #fff; }
+.custom-color-price { font-size: 17px; }
+@media (max-width: 600px) {
+  .custom-color-finishes { width: 100%; }
+}

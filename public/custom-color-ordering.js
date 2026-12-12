@@ -206,30 +206,30 @@
       panel.prepend(back);
       const code = 'QD-' + String(number).padStart(4, '0');
       results.innerHTML = `<div class="custom-color-chip" style="--swatch-color:#${hex}" role="img" aria-label="${code}"></div>
-        <div><strong class="custom-color-code">${code}</strong><p>${copy('Digital preview. Confirm the finish against the physical swatch.', '屏幕色块供预览，实际表面效果以实物色卡为准。')}</p></div>`;
-      const options = document.createElement('select');
-      options.setAttribute('aria-label', copy('Finish', '表面效果'));
+        <div class="custom-color-description"><div class="custom-color-selection">
+          <strong class="custom-color-code">${code}</strong>
+          <div class="custom-color-finishes" role="group" aria-label="${copy('Finish', '表面效果')}"></div>
+        </div><p>${copy('Digital preview. Confirm the finish against the physical swatch.', '屏幕色块供预览，实际表面效果以实物色卡为准。')}</p></div>`;
+      const finishGroup = results.querySelector('.custom-color-finishes');
       const status = panel.querySelector('[role="status"]');
-      options.add(new Option(copy('Choose a finish', '请选择表面效果'), ''));
-      finishes.forEach(finish => options.add(new Option(
-        `${zh() ? finish.zh : finish.en} · $${finish.price.toLocaleString('en-US')} USD`,
-        finish.id
-      )));
-      if (!finishes.length) return;
+      const price = document.createElement('strong');
+      price.className = 'custom-color-price';
+      price.hidden = true;
       const size = document.createElement('p');
       size.textContent = `1.52 m × ${meters} m · ${copy('1 roll', '1 卷')}`;
-      results.append(size);
       const preferred = { MATTE: 'matte', MAT: 'matte', 'SILVER GLOSS': 'silver-gloss', GLOSS: 'gloss' }[match[2]?.toUpperCase()];
       const pending = sessionStorage.getItem('quadCustomer.customColorFinish');
-      if (finishes.some(finish => finish.id === preferred || finish.id === pending)) options.value = pending || preferred;
       sessionStorage.removeItem('quadCustomer.customColorFinish');
+      let finish = finishes.find(entry => entry.id === (pending || preferred));
+      let quoted = false;
+      let quoting = false;
       const preview = document.createElement('details');
       preview.className = 'custom-color-preview';
       preview.innerHTML = `<summary>${copy('Preview on a sample vehicle', '在示例车辆上预览')}</summary>
         <canvas width="1080" height="1008" role="img" aria-label="${copy('Vehicle color simulation', '车辆改色模拟')}"></canvas>
         <p>${copy('Illustration only. Use the physical swatch to confirm color and finish.', '效果仅供示意，请以实物色卡确认颜色和表面效果。')}</p>`;
       const updateSample = () => {
-        const finish = finishes.find(entry => entry.id === options.value);
+        for (const choice of finishGroup.children) choice.setAttribute('aria-pressed', String(choice.dataset.finish === finish?.id));
         const chip = results.querySelector('.custom-color-chip');
         chip.dataset.finish = finish?.id || '';
         const label = finish ? (zh() ? finish.zh : finish.en) : '';
@@ -237,48 +237,81 @@
         results.querySelector('.custom-color-code').textContent = sample;
         chip.setAttribute('aria-label', sample);
       };
-      updateSample();
       const updatePreview = () => {
-        if (preview.open) vehiclePreview(preview.querySelector('canvas'), hex, options.value).catch(() => {
+        if (preview.open) vehiclePreview(preview.querySelector('canvas'), hex, finish?.id).catch(() => {
           preview.querySelector('p').textContent = copy('Vehicle preview could not load.', '车辆预览暂时无法加载。');
         });
       };
       preview.ontoggle = updatePreview;
-      options.onchange = () => {
-        button.disabled = !options.value;
-        updateSample();
-        updatePreview();
-      };
       const button = document.createElement('button');
       button.type = 'button';
-      button.disabled = !options.value;
-      button.textContent = copy('Continue to secure payment', '继续安全付款');
+      button.disabled = !finish;
+      const purchaseLabel = copy('Purchase', '采购');
+      button.textContent = purchaseLabel;
+      for (const entry of finishes) {
+        const choice = document.createElement('button');
+        choice.type = 'button';
+        choice.dataset.finish = entry.id;
+        choice.textContent = zh() ? entry.zh : entry.en;
+        choice.onclick = () => {
+          finish = entry;
+          quoted = false;
+          price.hidden = true;
+          status.textContent = '';
+          button.textContent = purchaseLabel;
+          button.disabled = false;
+          updateSample();
+          updatePreview();
+        };
+        finishGroup.append(choice);
+      }
+      updateSample();
       const requestIds = new Map();
       button.onclick = async () => {
+        if (!finish || quoting) return;
         if (!requireDealerForCatalogOrder('color-wrap')) {
-          sessionStorage.setItem('quadCustomer.customColorFinish', options.value);
+          sessionStorage.setItem('quadCustomer.customColorFinish', finish.id);
           sessionStorage.setItem('quadCustomer.customColorSearch', value);
           return;
         }
+        if (!quoted) {
+          quoting = true;
+          button.disabled = true;
+          const selected = finish;
+          try {
+            const quote = await api('/api/customer/custom-color-price?finish=' + encodeURIComponent(selected.id));
+            if (finish !== selected || !price.isConnected) return;
+            price.textContent = `${copy('Price', '价格')} · ${new Intl.NumberFormat('en-US', { style: 'currency', currency: quote.currency }).format(quote.price)} USD`;
+            price.hidden = false;
+            quoted = true;
+            button.textContent = copy('Continue to secure payment', '继续安全付款');
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            quoting = false;
+            button.disabled = false;
+          }
+          return;
+        }
         button.disabled = true;
-        options.disabled = true;
+        for (const choice of finishGroup.children) choice.disabled = true;
         status.textContent = copy('Opening secure payment…', '正在打开安全付款…');
         try {
-          const requestId = requestIds.get(options.value) || crypto.randomUUID();
-          requestIds.set(options.value, requestId);
+          const requestId = requestIds.get(finish.id) || crypto.randomUUID();
+          requestIds.set(finish.id, requestId);
           const order = await api('/api/customer/custom-printed-film/checkout-session', {
             method: 'POST', timeoutMs: 60000,
-            body: JSON.stringify({ requestId, customColorCode: code, customColorFinish: options.value, locale: window.QuadI18n?.locale })
+            body: JSON.stringify({ requestId, customColorCode: code, customColorFinish: finish.id, locale: window.QuadI18n?.locale })
           });
           if (!order.checkoutUrl) throw new Error(copy('Payment page unavailable.', '付款页面暂时无法打开。'));
           window.location.assign(order.checkoutUrl);
         } catch (error) {
           status.textContent = error.message;
           button.disabled = false;
-          options.disabled = false;
+          for (const choice of finishGroup.children) choice.disabled = false;
         }
       };
-      results.append(options, button);
+      results.append(size, price, button);
       panel.append(preview);
     } catch {
       if (current === sequence) showMessage(copy('Could not load custom colors. Please try again.', '定制色加载失败，请重试。'));
