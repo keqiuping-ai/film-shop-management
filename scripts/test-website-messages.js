@@ -94,6 +94,7 @@ test("guest isolation, delegated inbox access, owner-only deletion, and retry de
     const nonOwner = { id, role: "owner" };
     for (const [method, suffix] of [
       ["GET", ""], ["POST", ""], ["POST", "/send-email"],
+      ["POST", "/read"],
       ["POST", "/translate-message"], ["POST", "/translate-reply"],
       ["DELETE", `/${a.body.id}`],
     ]) {
@@ -271,4 +272,28 @@ test("guest isolation, delegated inbox access, owner-only deletion, and retry de
   assert.equal(reopened.body.find((row) => row.id === a.body.id).messages.at(-1).text, "A new question");
   assert.equal(writes, 7);
   assert.equal(events, 7);
+
+  const current = reopened.body.find((row) => row.id === a.body.id);
+  const latestGuestId = current.messages.at(-1).id;
+  const readPath = "/api/website-messages/read";
+  const markRead = (id) => call(readPath, "POST", { cursors: { [a.body.id]: id } }, "", staff);
+  assert.equal((await markRead(latestGuestId)).status, 200);
+  await markRead(aliceMessageId);
+  await markRead(latestGuestId);
+  assert.equal(writes, 8, "Read updates must be monotonic and idempotent");
+  assert.equal(events, 7, "Marking read must not trigger a new message event");
+  const ownerView = (await call("/api/website-messages", "GET", {}, "", staff)).body.find((row) => row.id === a.body.id);
+  assert.equal(ownerView.readThroughMessageId, latestGuestId);
+  assert.equal(ownerView.updatedAt, current.updatedAt);
+  assert.equal(ownerView.staffReadThrough, undefined);
+  db.users.find((user) => user.id === authorized.id).permissions.websiteMessagesReceive = true;
+  const otherAccount = await call("/api/website-messages", "GET", {}, "", authorized);
+  assert.equal(otherAccount.body.find((row) => row.id === a.body.id).readThroughMessageId, "");
+  const guestView = await call("/api/website-chat", "GET", {}, a.body.token);
+  assert.equal(guestView.body.readThroughMessageId, undefined);
+  assert.equal(guestView.body.staffReadThrough, undefined);
+  const nextMessage = await call("/api/website-chat", "POST", { text: "A later message" }, a.body.token);
+  const after = (await call("/api/website-messages", "GET", {}, "", staff)).body.find((row) => row.id === a.body.id);
+  assert.equal(after.readThroughMessageId, latestGuestId);
+  assert.notEqual(nextMessage.body.messages.at(-1).id, after.readThroughMessageId);
 });

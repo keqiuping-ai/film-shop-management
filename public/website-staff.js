@@ -1,8 +1,10 @@
 (() => {
   let rows = [],
     active = "",
-    seen = {},
     loading = false;
+  let accountId = "";
+  let observedGuestIds = null;
+  let savingReads = false;
   const drafts = new Map();
   const emailDrafts = new Map();
   const incomingTranslations = new Map();
@@ -29,11 +31,64 @@
     const user = currentUser();
     return Boolean(auth() && (user?.role === "owner" || user?.permissions?.websiteMessagesReceive === true));
   }
-  const storageKey = () => "quad.website-seen." + auth().slice(-20);
-  const unread = (r) =>
-    r.messages.filter(
-      (m) => m.role === "guest" && m.createdAt > (seen[r.id] || ""),
-    ).length;
+  function readLocal(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  const readKey = (id) => `quad.website-read.${accountId}.${id}`;
+  const messageIndex = (row, id) => row.messages.findIndex((message) => message.id === id);
+  function readIndex(row) {
+    return Math.max(messageIndex(row, row.readThroughMessageId), messageIndex(row, row.localReadThrough));
+  }
+  const unreadMessages = (row) => row.messages.slice(readIndex(row) + 1).filter((message) => message.role === "guest");
+  const unread = (row) => unreadMessages(row).length;
+  function restoreLocalReads() {
+    let legacySeen = {};
+    try {
+      legacySeen = JSON.parse(readLocal("quad.website-seen." + auth().slice(-20)) || "{}") || {};
+    } catch {}
+    for (const row of rows) {
+      const stored = messageIndex(row, readLocal(readKey(row.id)));
+      const legacyTime = legacySeen[row.id];
+      const legacy = legacyTime ? row.messages.findLastIndex(
+        (message) => message.role === "guest" && message.createdAt <= legacyTime,
+      ) : -1;
+      const latest = Math.max(readIndex(row), stored, legacy);
+      if (latest >= 0) row.localReadThrough = row.messages[latest].id;
+    }
+  }
+  function markRead(row) {
+    const latest = unreadMessages(row).at(-1);
+    if (!latest) return;
+    row.localReadThrough = latest.id;
+    try {
+      localStorage.setItem(readKey(row.id), latest.id);
+    } catch {}
+  }
+  async function syncReadCursors() {
+    if (savingReads || !canAccess()) return;
+    const cursors = Object.fromEntries(rows.filter((row) =>
+      messageIndex(row, row.localReadThrough) > messageIndex(row, row.readThroughMessageId),
+    ).map((row) => [row.id, row.localReadThrough]));
+    if (!Object.keys(cursors).length) return;
+    const userId = accountId;
+    savingReads = true;
+    try {
+      await request({ cursors }, "/api/website-messages/read");
+      if (accountId !== userId) return;
+      for (const row of rows) {
+        const id = cursors[row.id];
+        if (messageIndex(row, id) > messageIndex(row, row.readThroughMessageId)) row.readThroughMessageId = id;
+      }
+    } catch {
+      // Keep local read state and retry on the next refresh.
+    } finally {
+      savingReads = false;
+    }
+  }
   const containsChinese = (value) =>
     /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/u.test(String(value || ""));
   const emailFor = (row) =>
@@ -146,10 +201,19 @@
       .forEach((e) => (e.textContent = n || ""));
     const b = document.getElementById("websiteStaffLaunch");
     if (b) b.textContent = "🌐 网站客户留言" + (n ? " (" + n + ")" : "");
+    const notice = document.getElementById("websiteStaffNotice");
+    if (notice && !rows.some((row) => row.id === notice.dataset.conversationId
+      && unreadMessages(row).some((message) => message.id === notice.dataset.messageId))) {
+      notice.remove();
+      launch.style.background = "#e4f4f6";
+      launch.title = "";
+    }
   }
   function draw() {
     const panel = document.getElementById("websiteStaffPanel");
     if (!panel) return;
+    const r = rows.find((row) => row.id === active);
+    if (r && document.visibilityState === "visible") markRead(r);
     const list = panel.querySelector("[data-list]");
     list.innerHTML =
       rows
@@ -169,7 +233,6 @@
           draw();
         }),
     );
-    const r = rows.find((r) => r.id === active);
     panel.querySelector("[data-delete]").hidden = !r || !isOwner();
     panel.querySelector("[data-delete]").disabled = deleting;
     panel.querySelector("[data-form]").hidden = !r;
@@ -200,30 +263,38 @@
     }
     updateComposer();
     void translateIncomingMessages(r);
-    if (r && document.visibilityState === "visible") {
-      seen[r.id] = r.updatedAt;
-      localStorage.setItem(storageKey(), JSON.stringify(seen));
-    }
     badge();
+    void syncReadCursors();
   }
   async function refresh() {
     if (!canAccess() || loading || deleting || document.hidden) return;
     loading = true;
     const revision = inboxRevision;
     try {
-      seen = JSON.parse(localStorage.getItem(storageKey()) || "{}");
-      const before = rows.reduce((n, r) => n + unread(r), 0);
       const incoming = await request();
       if (revision !== inboxRevision || deleting) return;
+      const previousReads = new Map(rows.map((row) => [row.id, row.localReadThrough]));
       rows = incoming;
+      for (const row of rows) row.localReadThrough = previousReads.get(row.id);
+      restoreLocalReads();
+      const fresh = observedGuestIds && rows.find((row) =>
+        unreadMessages(row).some((message) => !observedGuestIds.has(message.id)),
+      );
+      const freshMessage = fresh && unreadMessages(fresh).findLast((message) => !observedGuestIds.has(message.id));
+      observedGuestIds ||= new Set();
+      for (const row of rows) {
+        for (const message of row.messages) {
+          if (message.role === "guest") observedGuestIds.add(message.id);
+        }
+      }
       if (!rows.some((row) => row.id === active)) {
         active = (rows.find((row) => unread(row)) || rows[0])?.id || "";
         syncSelectedDraft(document.getElementById("websiteStaffPanel"));
       }
-      const count = rows.reduce((n, r) => n + unread(r), 0);
       badge();
       draw();
-      if (count > before && !document.getElementById("websiteStaffPanel")) {
+      void syncReadCursors();
+      if (freshMessage && !document.getElementById("websiteStaffPanel")) {
         const toast = document.getElementById("websiteStaffLaunch");
         toast.style.background = "#ffe17b";
         toast.title = "有新的网站客户留言，点击查看";
@@ -234,16 +305,16 @@
           notice.style =
             "position:fixed;top:22px;right:22px;z-index:10030;max-width:320px;padding:18px;background:#fff2bd;color:#17212b;border:1px solid #dab54a;border-radius:12px;box-shadow:0 3px 20px #0003;cursor:pointer";
           notice.onclick = () => {
+            const conversationId = notice.dataset.conversationId;
             notice.remove();
-            open();
+            open(conversationId);
           };
           document.body.append(notice);
           setTimeout(() => notice.remove(), 12000);
         }
-        notice.textContent =
-          "新的网站客户留言：" +
-          (rows.find((r) => unread(r))?.name || "") +
-          " · 点击回复";
+        notice.dataset.conversationId = fresh.id;
+        notice.dataset.messageId = freshMessage.id;
+        notice.textContent = "新的网站客户留言：" + fresh.name + " · 点击回复";
       }
     } catch (e) {
       const status = document.querySelector("#websiteStaffPanel [data-status]");
@@ -257,12 +328,14 @@
     panel.querySelector("[data-text]").value = drafts.get(active) || "";
     panel.querySelector("[data-email-form]").hidden = true;
   }
-  function open() {
+  function open(conversationId = "") {
     if (!canAccess() || document.getElementById("websiteStaffPanel")) return;
     document.getElementById("websiteStaffNotice")?.remove();
     document.getElementById("websiteStaffLaunch").style.background = "#e4f4f6";
+    launch.title = "";
     active =
       (
+        rows.find((r) => r.id === conversationId) ||
         rows.find((r) => unread(r)) ||
         rows.find((r) => r.id === active) ||
         rows[0]
@@ -349,8 +422,6 @@
         emailDrafts.delete(row.id);
         replyTranslations.delete(row.id);
         for (const message of row.messages) incomingTranslations.delete(message.id);
-        delete seen[row.id];
-        localStorage.setItem(storageKey(), JSON.stringify(seen));
         if (active === row.id) {
           active = rows[0]?.id || "";
           syncSelectedDraft(document.getElementById("websiteStaffPanel"));
@@ -447,16 +518,21 @@
     "position:fixed;bottom:16px;right:18px;z-index:8000;padding:12px;border:1px solid #96c5ce;border-radius:22px;background:#e4f4f6;color:#145363;cursor:pointer";
   launch.textContent = "🌐 网站客户留言";
   launch.hidden = true;
-  launch.onclick = open;
+  launch.onclick = () => open();
   document.body.append(launch);
   function updateAccess() {
     launch.hidden = !canAccess();
-    if (!launch.hidden) return;
+    const nextAccountId = launch.hidden ? "" : currentUser().id;
+    if (nextAccountId === accountId) return;
+    accountId = nextAccountId;
+    inboxRevision++;
     document.getElementById("websiteStaffPanel")?.remove();
     document.getElementById("websiteStaffNotice")?.remove();
     rows = [];
     active = "";
-    seen = {};
+    observedGuestIds = null;
+    launch.style.background = "#e4f4f6";
+    launch.title = "";
     drafts.clear();
     emailDrafts.clear();
     incomingTranslations.clear();
