@@ -7,6 +7,8 @@
   let catalog;
   let sequence = 0;
   let colorScrollObserver;
+  let browsePosition;
+  let pickerView;
   const zh = () => String(window.QuadI18n?.locale || localStorage.getItem('quadCustomer.locale')).startsWith('zh');
   const copy = (english, chinese) => zh() ? chinese : english;
 
@@ -105,6 +107,8 @@
     const marker = document.createElement('div');
     marker.className = 'custom-color-more';
     marker.setAttribute('aria-hidden', 'true');
+    const restore = browsePosition;
+    browsePosition = undefined;
     let next = 0;
     function appendBatch() {
       const start = next;
@@ -121,13 +125,22 @@
     grid.onclick = event => {
       const tile = event.target.closest('.custom-color-tile');
       if (!tile) return;
+      browsePosition = { code: tile.dataset.code, offset: tile.getBoundingClientRect().top, loaded: next };
       search.value = tile.dataset.code;
       window.searchWrapColors(search.value);
       document.querySelector('.wrap-tools').scrollIntoView({ block: 'center' });
     };
     results.append(grid, marker);
     appendBatch();
-    if ('IntersectionObserver' in window) {
+    if (restore) {
+      while (next < Math.min(restore.loaded, colors.length)) appendBatch();
+      const tile = grid.querySelector(`[data-code="${restore.code}"]`);
+      if (tile) {
+        tile.focus({ preventScroll: true });
+        window.scrollBy(0, tile.getBoundingClientRect().top - restore.offset);
+      }
+    }
+    if (next < colors.length && 'IntersectionObserver' in window) {
       colorScrollObserver = new IntersectionObserver(entries => {
         if (marker.isConnected && entries.some(entry => entry.isIntersecting)) appendBatch();
       }, { rootMargin: '300px 0px' });
@@ -142,6 +155,12 @@
     panel.textContent = message;
   }
 
+  function returnToColorList() {
+    search.value = '';
+    orderSearch('');
+    showColors('', true);
+  }
+
   async function showColors(value, open = false) {
     const current = ++sequence;
     colorScrollObserver?.disconnect();
@@ -149,8 +168,10 @@
     if (!open && !match && !/^QD-/i.test(value.trim())) {
       if (!panel.hidden) filter.querySelector('button').classList.add('active');
       setPickerActive(false);
+      pickerView = undefined;
       return;
     }
+    pickerView = 'loading';
     setPickerActive(true);
     showMessage(copy('Loading color swatches…', '正在加载色块…'));
     try {
@@ -163,6 +184,7 @@
       const number = Number(match?.[1]);
       const hex = colors[number - 1];
       if (value.trim() && !hex && !open) {
+        pickerView = 'detail';
         showMessage(copy('No matching custom color. Enter a paper swatch code from QD-0001 to QD-2000.', '找不到该定制色。请输入纸质色卡上的 QD-0001 至 QD-2000。'));
         return;
       }
@@ -171,9 +193,17 @@
         <div class="custom-color-results"></div><p role="status"></p>`;
       const results = panel.querySelector('.custom-color-results');
       if (!hex) {
+        pickerView = 'list';
         browseColors(results, colors);
         return;
       }
+      pickerView = 'detail';
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'custom-color-back';
+      back.textContent = copy('← Back to color swatches', '← 返回色卡');
+      back.onclick = returnToColorList;
+      panel.prepend(back);
       const code = 'QD-' + String(number).padStart(4, '0');
       results.innerHTML = `<div class="custom-color-chip" style="--swatch-color:#${hex}" role="img" aria-label="${code}"></div>
         <div><strong class="custom-color-code">${code}</strong><p>${copy('Digital preview. Confirm the finish against the physical swatch.', '屏幕色块供预览，实际表面效果以实物色卡为准。')}</p></div>`;
@@ -258,13 +288,14 @@
   const orderSearch = window.searchWrapColors;
   window.searchWrapColors = value => {
     orderSearch(value);
-    showColors(value);
+    showColors(value, !value.trim() && !panel.hidden);
   };
-  trigger.onclick = () => {
-    const current = search.value;
-    if (!parse(current)) search.value = '';
-    showColors(search.value, true);
-  };
+  trigger.onclick = returnToColorList;
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || pickerView !== 'detail' || panel.closest('[hidden], .hidden')) return;
+    event.preventDefault();
+    returnToColorList();
+  });
   const stockOrder = window.addManualWrapColor;
   window.addManualWrapColor = (...args) => {
     const value = document.getElementById('manualWrapCode').value.trim();
@@ -280,6 +311,8 @@
       colorScrollObserver?.disconnect();
       search.value = '';
       setPickerActive(false);
+      pickerView = undefined;
+      browsePosition = undefined;
     }
     stockFilter(finish, button);
   };
