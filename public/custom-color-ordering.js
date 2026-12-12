@@ -17,8 +17,9 @@
   // Paintable panels traced against the full-size Ivory White photo, in 675 px coordinates.
   const bodyPanels = [
     'M32 450 C61 400 87 379 145 364 L262 333 C305 344 382 351 459 359 ' +
-    'C479 327 475 290 508 277 C542 272 573 287 585 303 C599 312 618 318 630 333 ' +
-    'C635 341 639 355 639 370 C631 350 618 348 606 371 C597 389 595 422 589 442 ' +
+    'C471 338 477 304 493 287 C503 276 514 272 528 274 C552 274 573 286 586 303 ' +
+    'C600 313 621 318 632 335 ' +
+    'C637 344 640 356 639 370 C633 352 622 347 612 358 C600 371 593 406 589 438 ' +
     'L568 450 L432 535 C445 495 453 475 426 447 C410 431 389 434 367 454 ' +
     'C345 476 332 509 329 564 L326 605 Q312 612 283 615 L216 619 ' +
     'Q176 620 165 602 L147 575 L177 574 Q196 597 219 604 L258 602 ' +
@@ -31,6 +32,15 @@
     'M487 357 Q492 348 503 343 Q499 331 507 327 Q526 323 539 337 ' +
     'Q547 345 538 350 Q527 354 511 354 L500 362 Q491 368 487 357 Z',
     'M450 433 Q453 431 456 433 L467 475 Q468 480 463 480 Q455 471 450 433 Z'
+  ].join(' ');
+  // Narrow paint returns where the body meets the glass, rear wheel and splitter.
+  const paintReturns = [
+    'M458 360 C468 338 474 310 485 295 C493 283 506 274 519 274 L524 278 ' +
+    'C505 282 491 296 486 317 C479 334 473 349 468 359 Z',
+    'M585 305 Q597 314 614 320 Q630 326 635 342 L634 350 Q626 336 612 331 Q597 322 585 310 Z',
+    'M586 445 C593 420 592 391 605 372 Q616 350 627 356 L625 360 ' +
+    'Q615 357 608 375 C597 397 598 424 591 444 Z',
+    'M276 615 Q297 612 321 603 L325 606 Q307 615 283 619 Z'
   ].join(' ');
   let vehicleReady;
   let sourcePixels;
@@ -49,6 +59,7 @@
           ctx.clearRect(0, 0, layer.width, layer.height);
           ctx.scale(1.6, 1.6);
           ctx.fill(new Path2D(bodyPanels), 'evenodd');
+          ctx.fill(new Path2D(paintReturns));
           maskPixels = ctx.getImageData(0, 0, layer.width, layer.height).data;
           resolve();
         } catch (error) { reject(error); }
@@ -88,33 +99,20 @@
   }
 
   function browseColors(results, colors) {
-    const pageSize = 55;
-    const picker = document.createElement('select');
-    picker.setAttribute('aria-label', copy('Swatch page', '色卡页码'));
-    for (let start = 0; start < colors.length; start += pageSize) {
-      picker.add(new Option(`QD-${String(start + 1).padStart(4, '0')} – QD-${String(Math.min(start + pageSize, colors.length)).padStart(4, '0')}`, String(start)));
-    }
     const grid = document.createElement('div');
     grid.className = 'custom-color-browser';
-    const render = () => {
-      const start = Number(picker.value);
-      grid.replaceChildren();
-      colors.slice(start, start + pageSize).forEach((hex, index) => {
-        const code = 'QD-' + String(start + index + 1).padStart(4, '0');
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'custom-color-tile';
-        button.innerHTML = `<i style="background:#${hex}"></i><span>${code}</span>`;
-        button.onclick = () => {
-          search.value = code;
-          window.searchWrapColors(code);
-        };
-        grid.append(button);
-      });
+    grid.innerHTML = colors.map((hex, index) => {
+      const code = 'QD-' + String(index + 1).padStart(4, '0');
+      return `<button type="button" class="custom-color-tile" data-code="${code}"><i style="background:#${hex}"></i><span>${code}</span></button>`;
+    }).join('');
+    grid.onclick = event => {
+      const tile = event.target.closest('.custom-color-tile');
+      if (!tile) return;
+      search.value = tile.dataset.code;
+      window.searchWrapColors(search.value);
+      document.querySelector('.wrap-tools').scrollIntoView({ block: 'center' });
     };
-    picker.onchange = render;
-    render();
-    results.append(picker, grid);
+    results.append(grid);
   }
 
   function showMessage(message) {
