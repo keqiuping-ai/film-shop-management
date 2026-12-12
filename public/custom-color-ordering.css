@@ -24,9 +24,10 @@
 @media (max-width: 600px) {
   .wrap-tools .wrap-filter { flex-wrap: wrap; }
 }
-.custom-color-preview { margin-top: 16px; }
-.custom-color-preview summary { cursor: pointer; font-weight: 700; }
-.custom-color-preview canvas { display: block; width: min(100%, 450px); height: auto; margin-top: 8px; }
+.custom-color-preview { margin: 16px 0 0; }
+.custom-color-preview canvas { display: block; width: min(100%, 650px); height: auto; background: #eef0ec; }
+.custom-color-preview canvas[hidden] { display: none; }
+.custom-color-preview figcaption { margin-top: 8px; }
 .custom-order-chip { display: inline-block; width: 1em; height: 1em; border: 1px solid #a4aaa1; vertical-align: middle; }
 
 .custom-color-results button:disabled { opacity: .55; cursor: default; }
@@ -34,7 +35,6 @@
 .custom-color-chip[data-finish="matte"] { background-image: linear-gradient(145deg, #fff2, transparent 65%); }
 .custom-color-chip[data-finish="gloss"] { background-image: linear-gradient(150deg, #fff1 20%, #fff8 38%, transparent 52%); }
 .custom-color-chip[data-finish="silver-gloss"] { background-image: linear-gradient(154deg, #0003 16%, #fffc 35%, transparent 50%, #fff5 75%, #0004); }
-.custom-color-preview canvas { width: min(100%, 540px); }
 .custom-color-browser {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));

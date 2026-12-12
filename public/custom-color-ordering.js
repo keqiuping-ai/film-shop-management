@@ -17,6 +17,7 @@
   }
 
   const vehicleImage = new Image();
+  const vehicleFrame = { width: 1080, height: 616, top: 392 };
   // Paintable panels traced against the full-size Ivory White photo, in 675 px coordinates.
   const bodyPanels = [
     'M32 450 C61 400 87 379 145 364 L262 333 C305 344 382 351 459 359 ' +
@@ -54,12 +55,13 @@
       vehicleImage.onload = () => {
         try {
           const layer = document.createElement('canvas');
-          layer.width = 1080;
-          layer.height = 1008;
+          layer.width = vehicleFrame.width;
+          layer.height = vehicleFrame.height;
           const ctx = layer.getContext('2d', { willReadFrequently: true });
-          ctx.drawImage(vehicleImage, 0, 0);
+          ctx.drawImage(vehicleImage, 0, -vehicleFrame.top);
           sourcePixels = ctx.getImageData(0, 0, layer.width, layer.height);
           ctx.clearRect(0, 0, layer.width, layer.height);
+          ctx.translate(0, -vehicleFrame.top);
           ctx.scale(1.6, 1.6);
           ctx.fill(new Path2D(bodyPanels), 'evenodd');
           ctx.fill(new Path2D(paintReturns));
@@ -223,11 +225,10 @@
       let finish = finishes.find(entry => entry.id === (pending || preferred));
       let quoted = false;
       let quoting = false;
-      const preview = document.createElement('details');
+      const preview = document.createElement('figure');
       preview.className = 'custom-color-preview';
-      preview.innerHTML = `<summary>${copy('Preview on a sample vehicle', '在示例车辆上预览')}</summary>
-        <canvas width="1080" height="1008" role="img" aria-label="${copy('Vehicle color simulation', '车辆改色模拟')}"></canvas>
-        <p>${copy('Illustration only. Use the physical swatch to confirm color and finish.', '效果仅供示意，请以实物色卡确认颜色和表面效果。')}</p>`;
+      preview.innerHTML = `<canvas width="${vehicleFrame.width}" height="${vehicleFrame.height}" role="img" aria-label="${copy('Vehicle color simulation', '车辆改色模拟')}"></canvas>
+        <figcaption>${copy('Illustration only. Use the physical swatch to confirm color and finish.', '效果仅供示意，请以实物色卡确认颜色和表面效果。')}</figcaption>`;
       const updateSample = () => {
         for (const choice of finishGroup.children) choice.setAttribute('aria-pressed', String(choice.dataset.finish === finish?.id));
         const chip = results.querySelector('.custom-color-chip');
@@ -238,11 +239,12 @@
         chip.setAttribute('aria-label', sample);
       };
       const updatePreview = () => {
-        if (preview.open) vehiclePreview(preview.querySelector('canvas'), hex, finish?.id).catch(() => {
-          preview.querySelector('p').textContent = copy('Vehicle preview could not load.', '车辆预览暂时无法加载。');
+        const canvas = preview.querySelector('canvas');
+        vehiclePreview(canvas, hex, finish?.id).catch(() => {
+          canvas.hidden = true;
+          preview.querySelector('figcaption').textContent = copy('Vehicle preview could not load.', '车辆预览暂时无法加载。');
         });
       };
-      preview.ontoggle = updatePreview;
       const button = document.createElement('button');
       button.type = 'button';
       button.disabled = !finish;
@@ -313,6 +315,7 @@
       };
       results.append(size, price, button);
       panel.append(preview);
+      updatePreview();
     } catch {
       if (current === sequence) showMessage(copy('Could not load custom colors. Please try again.', '定制色加载失败，请重试。'));
     }
