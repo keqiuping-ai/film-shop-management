@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QUAD FILM · 卷材生产</title>
+<style>
+:root{color-scheme:light;font:16px system-ui,sans-serif;color:#141817;background:#edf0eb}
+*{box-sizing:border-box}
+main{max-width:850px;margin:34px auto;padding:24px;background:#fff;border:1px solid #cbd1c9}
+header{background:#141817;color:#fff;padding:18px 20px;border-left:6px solid #c9f554}
+header b{color:#c9f554}
+h1{font-size:26px;margin:6px 0 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:20px 0}
+label{display:grid;gap:6px;font-weight:700}
+input,select,button{font:inherit;border:1px solid #a1a9a1;border-radius:4px;padding:9px;min-width:0}
+.preview{display:flex;align-items:center;gap:15px;min-height:103px;margin:12px 0}
+#swatch{height:90px;width:130px;border:1px solid #adb4ad;flex:none}
+#product{font-size:21px;font-weight:800}
+p{line-height:1.5}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+button{background:#141817;color:#fff;font-weight:700;cursor:pointer}
+button:first-child{background:#c9f554;color:#141817}
+button:disabled{opacity:.5;cursor:default}
+.rip-option:not([hidden]){display:flex;align-items:center;gap:8px;margin-top:12px}.rip-option input{margin:0}
+#status{min-height:2em;margin-bottom:0}
+@media(max-width:560px){main{margin:0;padding:12px}.grid{grid-template-columns:1fr}}
+</style>
+<main>
+<header><b>QUAD FILM</b><h1>改色膜卷材生产</h1></header>
+<div class="grid">
+<label>色号<input id="code" type="search" placeholder="例如 0001、QD-0027" autocomplete="off"></label>
+<label>膜材 / 表面<select id="finish">
+<option value="">选择订单工艺</option><option value="Gloss">定制亮面</option><option value="Matte">定制哑光</option><option value="Silver-Gloss">定制银底亮面</option>
+</select></label>
+<label>成稿宽度（毫米）<input id="width" type="text" value="1510" readonly></label>
+<label>订单或膜材编号（选填）<input id="reference" placeholder="例如 FILM-02" maxlength="32"></label>
+</div>
+<div class="preview"><div id="swatch"></div><div><div id="product">输入色号预览</div><div id="dimensions"></div></div></div>
+<div class="actions">
+<button type="button" data-mode="test">导出 500 mm 短样</button>
+<button type="button" data-mode="full">导出 18 m 原尺寸</button>
+<button type="button" data-mode="scaled">导出 1:10 比例稿</button>
+</div>
+<label id="rip-option" class="rip-option" hidden><input id="rip" type="checkbox"> 保存到 Epson 待印文件夹</label>
+<p id="status" role="status"></p>
+<p>在 Windows 的 Edge 或 Chrome 中，勾选待印文件夹后，首次保存请选择 Epson / RIP 正在监控的 Hot Folder。请先在 RIP 中关闭 Auto Print。</p>
+<p>所有稿件的成品宽度为 1510 毫米。导出的 PDF 只有整张纯色色面，色号和工艺在文件名里。亮面、哑光和银底用订单对应的实物膜材与覆膜工艺。</p>
+</main>
+<script>
+let colors = [];
+const profile = '0000024c6c636d73044000006d6e74725247422058595a2007ea000c000c0005002b0001616373704150504c0000000000000000000000000000000000000000000000000000f6d6000100000000d32d6c636d7300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000b64657363000001080000003663707274000001400000004c777470740000018c0000001463686164000001a00000002c7258595a000001cc000000146258595a000001e0000000146758595a000001f4000000147254524300000208000000206754524300000208000000206254524300000208000000206368726d00000228000000246d6c756300000000000000010000000c656e55530000001a0000001c00730052004700420020006200750069006c0074002d0069006e00006d6c756300000000000000010000000c656e5553000000300000001c004e006f00200063006f0070007900720069006700680074002c002000750073006500200066007200650065006c007958595a20000000000000f6d6000100000000d32d736633320000000000010c42000005defffff325000007930000fd90fffffba1fffffda2000003dc0000c06e58595a200000000000006fa0000038f50000039058595a20000000000000249f00000f840000b6c358595a2000000000000062970000b787000018d9706172610000000000030000000266660000f2a700000d59000013d000000a5b6368726d00000000000300000000a3d70000547b00004ccd0000999a0000266600000f5c';
+const fields = Object.fromEntries(['code','finish','width','reference','swatch','product','dimensions','status'].map(id=>[id,document.getElementById(id)]));
+const rip = document.getElementById('rip');
+document.getElementById('rip-option').hidden = !('showSaveFilePicker' in window);
+const buttons = document.querySelectorAll('[data-mode]');
+const rollWidthMm = 1510;
+
+function selection() {
+  const match = /^(?:QD[-\s]?)?(\d{1,4})$/i.exec(fields.code.value.trim());
+  const number = Number(match?.[1]);
+  return {
+    code: 'QD-' + String(number).padStart(4,'0'),
+    hex: colors[number - 1],
+    finish: fields.finish.value,
+    width: rollWidthMm,
+    reference: fields.reference.value.trim().replace(/[^a-z0-9_-]+/gi,'-').replace(/^-+|-+$/g,'')
+  };
+}
+
+function sync() {
+  const { code,hex,finish,width } = selection();
+  fields.swatch.style.backgroundColor = hex ? '#' + hex : 'transparent';
+  fields.product.textContent = hex ? code + ' · #' + hex : fields.code.value ? '请输入 QD-0001 至 QD-2000' : '输入色号预览';
+  fields.dimensions.textContent = width + ' × 18000 mm';
+  for (const button of buttons) button.disabled = !(hex && finish);
+  fields.status.textContent = '';
+}
+
+function pdfFor({width,length,hex,unit,scale}) {
+  const point = mm => (mm * 72 / 25.4 / unit / scale).toFixed(7);
+  const w = point(width), h = point(length);
+  const size = '0 0 ' + w + ' ' + h;
+  const rgb = hex.match(/../g).map(channel=>(parseInt(channel,16)/255).toFixed(8)).join(' ');
+  const paint = '/CS0 cs\n' + rgb + ' scn\n' + size + ' re f\n';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [' + size + '] /UserUnit ' + unit +
+      ' /Resources << /ColorSpace << /CS0 [/ICCBased 5 0 R] >> >> /Contents 4 0 R >>',
+    '<< /Length ' + paint.length + ' >>\nstream\n' + paint + 'endstream',
+    '<< /N 3 /Alternate /DeviceRGB /Filter /ASCIIHexDecode /Length ' + (profile.length+1) +
+      ' >>\nstream\n' + profile + '>\nendstream'
+  ];
+  let body = '%PDF-1.6\n';
+  const offsets = objects.map((object,i)=>{
+    const offset = body.length;
+    body += (i+1) + ' 0 obj\n' + object + '\nendobj\n';
+    return offset;
+  });
+  const xref = body.length;
+  body += 'xref\n0 ' + (objects.length+1) + '\n0000000000 65535 f \n';
+  for (const offset of offsets) body += String(offset).padStart(10,'0') + ' 00000 n \n';
+  return body + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+}
+
+for(const field of [fields.code,fields.finish,fields.reference]) field.addEventListener('input',sync);
+for(const button of buttons) button.addEventListener('click',async()=>{
+  const spec = selection();
+  const test = button.dataset.mode === 'test';
+  const scaled = button.dataset.mode === 'scaled';
+  const length = test ? 500 : 18000;
+  const content = pdfFor({ ...spec,length, unit: button.dataset.mode === 'full' ? 4 : 1, scale: scaled ? 10 : 1 });
+  const name = [spec.code,spec.finish,spec.width+'x'+length+'mm', test?'TEST':scaled?'SCALE-10X':'FULL',spec.reference].filter(Boolean).join('_') + '.pdf';
+  const file = new Blob([content],{type:'application/pdf'});
+  if (rip.checked && !scaled) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        id: 'quad-epson-rip',
+        suggestedName: name.replace(/\.pdf$/, '_' + Date.now() + '.pdf'),
+        types: [{description:'PDF',accept:{'application/pdf':['.pdf']}}]
+      });
+      const writer = await handle.createWritable();
+      await writer.write(file);
+      await writer.close();
+      fields.status.textContent = '已保存至所选位置。请在 Epson / RIP 确认任务，并核对尺寸和膜材后开印。';
+    } catch (error) {
+      if (error.name !== 'AbortError') fields.status.textContent = '无法保存到该文件夹，请检查 Windows 文件夹权限，或取消勾选改用下载。';
+    }
+    return;
+  }
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(file);
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+  fields.status.textContent = scaled ? '已导出。RIP 输出宽高需同时设为 1000%，核对成品尺寸。' :
+    '已导出。可在浏览器下载中找到文件，按实际尺寸导入打印软件。';
+});
+sync();
+fetch('/api/customer/custom-colors')
+  .then(response => {
+    if (!response.ok) throw new Error('Catalog unavailable');
+    return response.json();
+  })
+  .then(catalog => { colors = catalog.colors; sync(); })
+  .catch(() => { fields.status.textContent = '色卡暂时无法加载，请刷新后重试。'; });
+</script>

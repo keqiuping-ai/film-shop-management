@@ -263,6 +263,8 @@ const dict = {
     leadsSub: '互联网客资、到店率、成交率和客服提成',
     orders: '零售批发',
     ordersSub: '客户订单、出货、收款和物流',
+    rollProduction: '改色膜生产',
+    rollProductionSub: '按色号生成 1510 毫米卷材打印稿',
     portalCustomers: 'B端客户与协议价',
     portalCustomersSub: '客户资料、价格等级、订单应收、质保与往来',
     shipments: '在途货物',
@@ -528,6 +530,8 @@ const dict = {
     leadsSub: 'Internet leads, arrival rate, close rate, and staff commissions',
     orders: 'Retail / Wholesale',
     ordersSub: 'Customer orders, shipping, payment, and balance',
+    rollProduction: 'Wrap Production',
+    rollProductionSub: 'Generate 1510 mm roll artwork by color code',
     portalCustomers: 'B2B Customers & Contract Pricing',
     portalCustomersSub: 'Customer profiles, price tiers, receivables, warranties, and communication',
     shipments: 'Inbound Shipments',
@@ -768,6 +772,7 @@ const pages = [
   ['prospects', 'prospects', 'prospectsSub'],
   ['leads', 'leads', 'leadsSub'],
   ['orders', 'orders', 'ordersSub'],
+  ['rollProduction', 'rollProduction', 'rollProductionSub'],
   ['portalCustomers', 'portalCustomers', 'portalCustomersSub'],
   ['shipments', 'shipments', 'shipmentsSub'],
   ['schedules', 'schedules', 'schedulesSub'],
@@ -803,6 +808,7 @@ const pagePermissions = {
   prospects: 'prospectsView',
   leads: 'leadsView',
   orders: 'ordersView',
+  rollProduction: ['ordersView', 'inventoryView'],
   portalCustomers: ['portalCustomersView', 'portalCustomersEdit', 'portalPricingEdit'],
   shipments: 'shipmentsView',
   schedules: 'schedulesView',
@@ -3052,6 +3058,7 @@ function updateVoiceButton(recording, label = '') {
 }
 
 function navIcon(id) {
+  if (id === 'rollProduction') return '🖨';
   if (id === 'recruiting') return '♧';
   return { modules:'▦', clock:'📍', leave:'🗓️', dashboard:'⌂', jobs:'▣', warranties:'◆', installers:'◉', pricing:'$', inventory:'▤', workshopInventory:'▥', inventoryAlerts:'!', customerTasks:'🎧', aiRules:'🤖', aiBoss:'🧠', fieldSales:'🧭', customerCenter:'💬', customerNurture:'📣', replyLibrary:'☁', prospects:'★', leads:'☎', orders:'⇄', portalCustomers:'👤', shipments:'✈', schedules:'◫', workTime:'◴', expenses:'◇', reimbursements:'🧾', reports:'◌', audit:'◷', users:'◎', personalNotes:'📝', settings:'⚙' }[id] || '□';
 }
@@ -5947,6 +5954,9 @@ function customerNurtureView() {
 }
 
 const views = {
+  rollProduction() {
+    return `<section class="panel"><a class="btn primary" href="/roll-production.html" target="_blank" rel="noopener">${lang === 'zh' ? '打开卷材生产工具' : 'Open roll production tool'}</a></section>`;
+  },
   recruiting() { return window.Recruiting ? window.Recruiting.render() : '<p class="note">Loading recruiting…</p>'; },
   clock() { return desktopClockView(); },
   leave() { return desktopLeaveView(); },
