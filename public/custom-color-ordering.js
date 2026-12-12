@@ -6,6 +6,7 @@
   document.querySelector('.wrap-tools').after(panel);
   let catalog;
   let sequence = 0;
+  let colorScrollObserver;
   const zh = () => String(window.QuadI18n?.locale || localStorage.getItem('quadCustomer.locale')).startsWith('zh');
   const copy = (english, chinese) => zh() ? chinese : english;
 
@@ -101,10 +102,22 @@
   function browseColors(results, colors) {
     const grid = document.createElement('div');
     grid.className = 'custom-color-browser';
-    grid.innerHTML = colors.map((hex, index) => {
-      const code = 'QD-' + String(index + 1).padStart(4, '0');
-      return `<button type="button" class="custom-color-tile" data-code="${code}"><i style="background:#${hex}"></i><span>${code}</span></button>`;
-    }).join('');
+    const marker = document.createElement('div');
+    marker.className = 'custom-color-more';
+    marker.setAttribute('aria-hidden', 'true');
+    let next = 0;
+    function appendBatch() {
+      const start = next;
+      next = Math.min(start + 110, colors.length);
+      grid.insertAdjacentHTML('beforeend', colors.slice(start, next).map((hex, index) => {
+        const code = 'QD-' + String(start + index + 1).padStart(4, '0');
+        return `<button type="button" class="custom-color-tile" data-code="${code}"><i style="background:#${hex}"></i><span>${code}</span></button>`;
+      }).join(''));
+      if (next === colors.length) {
+        colorScrollObserver?.disconnect();
+        marker.remove();
+      }
+    }
     grid.onclick = event => {
       const tile = event.target.closest('.custom-color-tile');
       if (!tile) return;
@@ -112,7 +125,16 @@
       window.searchWrapColors(search.value);
       document.querySelector('.wrap-tools').scrollIntoView({ block: 'center' });
     };
-    results.append(grid);
+    results.append(grid, marker);
+    appendBatch();
+    if ('IntersectionObserver' in window) {
+      colorScrollObserver = new IntersectionObserver(entries => {
+        if (marker.isConnected && entries.some(entry => entry.isIntersecting)) appendBatch();
+      }, { rootMargin: '300px 0px' });
+      colorScrollObserver.observe(marker);
+    } else {
+      while (next < colors.length) appendBatch();
+    }
   }
 
   function showMessage(message) {
@@ -122,6 +144,7 @@
 
   async function showColors(value, open = false) {
     const current = ++sequence;
+    colorScrollObserver?.disconnect();
     const match = parse(value);
     if (!open && !match && !/^QD-/i.test(value.trim())) {
       if (!panel.hidden) filter.querySelector('button').classList.add('active');
@@ -254,6 +277,7 @@
   window.filterWrapSwatches = (finish, button) => {
     if (!panel.hidden) {
       sequence++;
+      colorScrollObserver?.disconnect();
       search.value = '';
       setPickerActive(false);
     }
