@@ -2,56 +2,119 @@
   const trigger = document.getElementById('openCustomColors');
   const panel = document.getElementById('customColorPicker');
   const search = document.getElementById('wrapColorSearch');
+  const filter = trigger.closest('.wrap-filter');
+  document.querySelector('.wrap-tools').after(panel);
   let catalog;
   let sequence = 0;
   const zh = () => String(window.QuadI18n?.locale || localStorage.getItem('quadCustomer.locale')).startsWith('zh');
   const copy = (english, chinese) => zh() ? chinese : english;
 
   function parse(value) {
-    return /^QD[-\s]?(\d{1,4})(?:\s+(MATTE|SILVER GLOSS|GLOSS))?$/i.exec(value.trim());
+    return /^QD[-\s]?(\d{1,4})(?:\s+(MATTE|MAT|SILVER GLOSS|GLOSS))?$/i.exec(value.trim());
   }
 
   const vehicleImage = new Image();
-  const paint = typeof Path2D === 'function' && new Path2D(
-    'M24 297 Q44 262 75 245 Q111 219 193 215 Q207 214 233 223 Q262 236 299 241 ' +
-    'L315 193 Q345 168 383 192 L409 218 Q432 232 427 268 L422 265 ' +
-    'Q418 240 406 249 Q393 259 394 289 L381 307 Q348 332 295 358 ' +
-    'Q304 300 278 289 Q247 280 222 318 Q214 337 209 359 L205 394 ' +
-    'Q200 405 184 405 L155 407 Q144 408 141 402 L109 405 L90 400 L62 380 ' +
-    'L46 362 L38 344 L57 349 L91 372 L109 377 L115 374 L77 348 Q46 340 24 320 Z ' +
-    'M95 326 Q116 306 151 304 L181 300 Q168 317 145 336 Q109 353 95 326 Z ' +
-    'M289 242 Q315 215 318 196 Q346 184 361 204 L372 221 Q361 235 347 242 L318 249 Z ' +
-    'M351 239 Q364 233 375 222 Q369 205 357 195 Q378 191 395 207 L401 215 Q384 231 351 239 Z ' +
-    'M290 253 Q298 235 320 238 Q336 245 323 251 L308 258 Z M123 397 L136 386 L147 377 L168 343 L202 333 L209 337 L188 395 L166 400 Z');
+  // Paintable panels traced against the full-size Ivory White photo, in 675 px coordinates.
+  const bodyPanels = [
+    'M32 450 C61 400 87 379 145 364 L262 333 C305 344 382 351 459 359 ' +
+    'C479 327 475 290 508 277 C542 272 573 287 585 303 C599 312 618 318 630 333 ' +
+    'C635 341 639 355 639 370 C631 350 618 348 606 371 C597 389 595 422 589 442 ' +
+    'L568 450 L432 535 C445 495 453 475 426 447 C410 431 389 434 367 454 ' +
+    'C345 476 332 509 329 564 L326 605 Q312 612 283 615 L216 619 ' +
+    'Q176 620 165 602 L147 575 L177 574 Q196 597 219 604 L258 602 ' +
+    'Q271 589 265 575 Q249 546 227 542 Q203 538 184 549 ' +
+    'Q165 538 148 520 Q132 502 107 491 Q78 472 58 466 Q42 461 32 450 Z',
+    'M188 498 C219 471 275 448 318 442 Q338 439 333 450 ' +
+    'C317 473 275 505 247 512 Q209 520 188 498 Z',
+    'M478 349 Q488 310 509 292 Q528 275 553 290 Q576 301 581 311 ' +
+    'Q568 329 536 340 L516 345 L503 346 Z',
+    'M487 357 Q492 348 503 343 Q499 331 507 327 Q526 323 539 337 ' +
+    'Q547 345 538 350 Q527 354 511 354 L500 362 Q491 368 487 357 Z',
+    'M450 433 Q453 431 456 433 L467 475 Q468 480 463 480 Q455 471 450 433 Z'
+  ].join(' ');
   let vehicleReady;
-  function vehiclePreview(canvas, hex, finish) {
-    if (!paint) return Promise.reject(new Error('Canvas preview unavailable.'));
+  let sourcePixels;
+  let maskPixels;
+
+  function loadVehicle() {
     vehicleReady ||= new Promise((resolve, reject) => {
-      vehicleImage.onload = resolve;
+      vehicleImage.onload = () => {
+        try {
+          const layer = document.createElement('canvas');
+          layer.width = 1080;
+          layer.height = 1008;
+          const ctx = layer.getContext('2d', { willReadFrequently: true });
+          ctx.drawImage(vehicleImage, 0, 0);
+          sourcePixels = ctx.getImageData(0, 0, layer.width, layer.height);
+          ctx.clearRect(0, 0, layer.width, layer.height);
+          ctx.scale(1.6, 1.6);
+          ctx.fill(new Path2D(bodyPanels), 'evenodd');
+          maskPixels = ctx.getImageData(0, 0, layer.width, layer.height).data;
+          resolve();
+        } catch (error) { reject(error); }
+      };
       vehicleImage.onerror = reject;
-      vehicleImage.src = '/retail/assets/wrap-swatches/tpuqd56-thumb.webp';
+      vehicleImage.src = '/retail/assets/wrap-swatches/tpuqd56.webp';
     });
-    return vehicleReady.then(() => {
-      const ctx = canvas.getContext('2d');
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.drawImage(vehicleImage, 0, 0);
-      ctx.save();
-      ctx.clip(paint, 'evenodd');
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.fillStyle = '#' + hex;
-      ctx.fillRect(0, 0, 450, 425);
-      const shine = ctx.createLinearGradient(0, 190, 0, 390);
-      shine.addColorStop(0, 'transparent');
-      shine.addColorStop(.29, finish === 'matte' ? 'rgba(255,255,255,.04)' : 'rgba(255,255,255,.29)');
-      shine.addColorStop(.52, 'transparent');
-      shine.addColorStop(.78, finish === 'silver-gloss' ? 'rgba(255,255,255,.24)' : 'rgba(255,255,255,.05)');
-      shine.addColorStop(1, 'transparent');
-      ctx.globalCompositeOperation = 'screen';
-      ctx.fillStyle = shine;
-      ctx.fillRect(0, 0, 450, 425);
-      ctx.restore();
-    });
+    return vehicleReady;
+  }
+
+  async function vehiclePreview(canvas, hex, finish) {
+    await loadVehicle();
+    const ctx = canvas.getContext('2d');
+    const pixels = new ImageData(new Uint8ClampedArray(sourcePixels.data), sourcePixels.width, sourcePixels.height);
+    const rgb = hex.match(/../g).map(channel => parseInt(channel, 16));
+    const reflection = { matte: .09, gloss: .60, 'silver-gloss': .86 }[finish] ?? .30;
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      if (!maskPixels[i + 3]) continue;
+      const luminance = (pixels.data[i] * .2126 + pixels.data[i + 1] * .7152 + pixels.data[i + 2] * .0722) / 255;
+      const coverage = maskPixels[i + 3] / 255 * Math.min(1, Math.max(0, (luminance - .12) / .30));
+      const bodyLight = Math.pow(luminance, .7) * 1.04;
+      const highlight = Math.pow(Math.max(0, (luminance - .71) / .29), 2) * reflection;
+      for (let channel = 0; channel < 3; channel++) {
+        const tint = rgb[channel] * bodyLight;
+        const rendered = tint + (255 - tint) * highlight;
+        pixels.data[i + channel] += (rendered - pixels.data[i + channel]) * coverage;
+      }
+    }
+    ctx.putImageData(pixels, 0, 0);
+  }
+
+  function setPickerActive(active) {
+    trigger.setAttribute('aria-expanded', String(active));
+    trigger.classList.toggle('active', active);
+    panel.hidden = !active;
+    if (active) filter.querySelectorAll('button:not(#openCustomColors)').forEach(button => button.classList.remove('active'));
+  }
+
+  function browseColors(results, colors) {
+    const pageSize = 55;
+    const picker = document.createElement('select');
+    picker.setAttribute('aria-label', copy('Swatch page', '色卡页码'));
+    for (let start = 0; start < colors.length; start += pageSize) {
+      picker.add(new Option(`QD-${String(start + 1).padStart(4, '0')} – QD-${String(Math.min(start + pageSize, colors.length)).padStart(4, '0')}`, String(start)));
+    }
+    const grid = document.createElement('div');
+    grid.className = 'custom-color-browser';
+    const render = () => {
+      const start = Number(picker.value);
+      grid.replaceChildren();
+      colors.slice(start, start + pageSize).forEach((hex, index) => {
+        const code = 'QD-' + String(start + index + 1).padStart(4, '0');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'custom-color-tile';
+        button.innerHTML = `<i style="background:#${hex}"></i><span>${code}</span>`;
+        button.onclick = () => {
+          search.value = code;
+          window.searchWrapColors(code);
+        };
+        grid.append(button);
+      });
+    };
+    picker.onchange = render;
+    render();
+    results.append(picker, grid);
   }
 
   function showMessage(message) {
@@ -63,9 +126,11 @@
     const current = ++sequence;
     const match = parse(value);
     if (!open && !match && !/^QD-/i.test(value.trim())) {
-      panel.hidden = true;
+      if (!panel.hidden) filter.querySelector('button').classList.add('active');
+      setPickerActive(false);
       return;
     }
+    setPickerActive(true);
     showMessage(copy('Loading color swatches…', '正在加载色块…'));
     try {
       catalog ||= api('/api/customer/custom-colors').catch(error => {
@@ -80,29 +145,17 @@
         showMessage(copy('No matching custom color. Enter a paper swatch code from QD-0001 to QD-2000.', '找不到该定制色。请输入纸质色卡上的 QD-0001 至 QD-2000。'));
         return;
       }
-      panel.innerHTML = `<h2>${copy('Custom Colors', '自选颜色')}</h2>
+      panel.innerHTML = `<h2>${copy('Custom Colors', '定制颜色')}</h2>
         <p>${copy('Made to order. Match the color code with your printed swatch.', '按单生产。请对照纸质色卡确认色号。')}</p>
         <div class="custom-color-results"></div><p role="status"></p>`;
       const results = panel.querySelector('.custom-color-results');
       if (!hex) {
-        search.focus();
-        const picker = document.createElement('input');
-        picker.type = 'number';
-        picker.min = '1';
-        picker.max = String(colors.length);
-        picker.placeholder = '1–2000';
-        picker.setAttribute('aria-label', copy('Swatch number', '色号数字'));
-        picker.onchange = () => {
-          if (!picker.checkValidity() || !picker.value) return;
-          search.value = 'QD-' + picker.value.padStart(4, '0');
-          showColors(search.value);
-        };
-        results.append(picker);
+        browseColors(results, colors);
         return;
       }
       const code = 'QD-' + String(number).padStart(4, '0');
-      results.innerHTML = `<div class="custom-color-chip" style="background:#${hex}" role="img" aria-label="${code}"></div>
-        <div><strong>${code}</strong><p>${copy('Digital preview. Confirm the finish against the physical swatch.', '屏幕色块供预览，实际表面效果以实物色卡为准。')}</p></div>`;
+      results.innerHTML = `<div class="custom-color-chip" style="--swatch-color:#${hex}" role="img" aria-label="${code}"></div>
+        <div><strong class="custom-color-code">${code}</strong><p>${copy('Digital preview. Confirm the finish against the physical swatch.', '屏幕色块供预览，实际表面效果以实物色卡为准。')}</p></div>`;
       const options = document.createElement('select');
       options.setAttribute('aria-label', copy('Finish', '表面效果'));
       const status = panel.querySelector('[role="status"]');
@@ -115,15 +168,25 @@
       const size = document.createElement('p');
       size.textContent = `1.52 m × ${meters} m · ${copy('1 roll', '1 卷')}`;
       results.append(size);
-      const preferred = { MATTE: 'matte', 'SILVER GLOSS': 'silver-gloss', GLOSS: 'gloss' }[match[2]?.toUpperCase()];
+      const preferred = { MATTE: 'matte', MAT: 'matte', 'SILVER GLOSS': 'silver-gloss', GLOSS: 'gloss' }[match[2]?.toUpperCase()];
       const pending = sessionStorage.getItem('quadCustomer.customColorFinish');
       if (finishes.some(finish => finish.id === preferred || finish.id === pending)) options.value = pending || preferred;
       sessionStorage.removeItem('quadCustomer.customColorFinish');
       const preview = document.createElement('details');
       preview.className = 'custom-color-preview';
       preview.innerHTML = `<summary>${copy('Preview on a sample vehicle', '在示例车辆上预览')}</summary>
-        <canvas width="450" height="425" role="img" aria-label="${copy('Vehicle color simulation', '车辆改色模拟')}"></canvas>
+        <canvas width="1080" height="1008" role="img" aria-label="${copy('Vehicle color simulation', '车辆改色模拟')}"></canvas>
         <p>${copy('Illustration only. Use the physical swatch to confirm color and finish.', '效果仅供示意，请以实物色卡确认颜色和表面效果。')}</p>`;
+      const updateSample = () => {
+        const finish = finishes.find(entry => entry.id === options.value);
+        const chip = results.querySelector('.custom-color-chip');
+        chip.dataset.finish = finish?.id || '';
+        const label = finish ? (zh() ? finish.zh : finish.en) : '';
+        const sample = label ? `${code} · ${label}` : code;
+        results.querySelector('.custom-color-code').textContent = sample;
+        chip.setAttribute('aria-label', sample);
+      };
+      updateSample();
       const updatePreview = () => {
         if (preview.open) vehiclePreview(preview.querySelector('canvas'), hex, options.value).catch(() => {
           preview.querySelector('p').textContent = copy('Vehicle preview could not load.', '车辆预览暂时无法加载。');
@@ -132,6 +195,7 @@
       preview.ontoggle = updatePreview;
       options.onchange = () => {
         button.disabled = !options.value;
+        updateSample();
         updatePreview();
       };
       const button = document.createElement('button');
@@ -175,7 +239,28 @@
     orderSearch(value);
     showColors(value);
   };
-  trigger.onclick = () => showColors(search.value, true);
+  trigger.onclick = () => {
+    const current = search.value;
+    if (!parse(current)) search.value = '';
+    showColors(search.value, true);
+  };
+  const stockOrder = window.addManualWrapColor;
+  window.addManualWrapColor = (...args) => {
+    const value = document.getElementById('manualWrapCode').value.trim();
+    if (!parse(value) && !/^QD-/i.test(value)) return stockOrder(...args);
+    search.value = value;
+    window.searchWrapColors(value);
+    document.querySelector('.wrap-tools').scrollIntoView({ block: 'center' });
+  };
+  const stockFilter = window.filterWrapSwatches;
+  window.filterWrapSwatches = (finish, button) => {
+    if (!panel.hidden) {
+      sequence++;
+      search.value = '';
+      setPickerActive(false);
+    }
+    stockFilter(finish, button);
+  };
   const openWrapCatalog = window.showColorWrapCatalog;
   window.showColorWrapCatalog = (...args) => {
     const result = openWrapCatalog(...args);

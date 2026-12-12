@@ -27,8 +27,8 @@ assert(customer.includes("title:'PAYMENT RECEIVED · CONFIRMING'"), 'delayed web
 
 assert(html.includes('/customer.css?v=47-architectural-catalog'));
 assert(html.includes('/customer.js?v=33-custom-color-orders'));
-assert(html.includes('/customer-ordering.js?v=73-custom-color-picker'));
-assert(html.includes('/customer-i18n.js?v=45-custom-colors'));
+assert(html.includes('/customer-ordering.js?v=74-custom-color-browse'));
+assert(html.includes('/customer-i18n.js?v=46-custom-color-browse'));
 assert(sw.includes('quad-global-management-20261119'));
 
 console.log('Customer window-film cart flow tests passed: click lock, row reuse, cart scroll, compact feedback, and Stripe return routing.');
