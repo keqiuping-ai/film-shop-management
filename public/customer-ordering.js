@@ -797,21 +797,35 @@ const architecturalFilmSeries = [
     {model:'SP20',vlt:'18%',uv:'99.9%',ir:'96%',tser:'87%'}, {model:'SP10',vlt:'10%',uv:'99.9%',ir:'98%',tser:'93%'}
   ]},
   { id:'copper', label:'COPPER SPUTTER SERIES', title:'CU Copper Sputter Series', note:'Copper sputter construction with clear vision, no signal interference, heat dissipation and glass-retention support.', models:[
-    {model:'CU30',vlt:'31.2%',uv:'99.1%',ir:'80.6%',price:400}, {model:'CU20',vlt:'21%',uv:'99.4%',ir:'88.5%',price:400},
-    {model:'CU10',vlt:'8.9%',uv:'99.8%',ir:'95.9%',price:400}, {model:'CU05',vlt:'4.6%',uv:'99.9%',ir:'98.3%',price:400}
+    {model:'CU30',vlt:'31.2%',uv:'99.1%',ir:'80.6%'}, {model:'CU20',vlt:'21%',uv:'99.4%',ir:'88.5%'},
+    {model:'CU10',vlt:'8.9%',uv:'99.8%',ir:'95.9%'}, {model:'CU05',vlt:'4.6%',uv:'99.9%',ir:'98.3%'}
   ]}
 ];
-function architecturalFilmCard(series,entry){return `<button type="button" data-architectural-model="${entry.model}" onclick="selectArchitecturalFilm(this,'${series.id}','${entry.model}')"><span>${series.label}</span><strong>${entry.model}</strong><small>VLT ${entry.vlt}</small><i><b>UV ${entry.uv}</b><b>IR ${entry.ir}</b>${entry.tser?`<b>TSER ${entry.tser}</b>`:''}</i><em>${entry.price?'$400 / ROLL':'LIVE DEALER PRICE'}</em></button>`}
+function architecturalFilmCard(series,entry){return `<button type="button" data-architectural-model="${entry.model}" onclick="selectArchitecturalFilm(this,'${series.id}','${entry.model}')"><span>${series.label}</span><strong>${entry.model}</strong><small>VLT ${entry.vlt}</small><i><b>UV ${entry.uv}</b><b>IR ${entry.ir}</b>${entry.tser?`<b>TSER ${entry.tser}</b>`:''}</i><em>LIVE DEALER PRICE</em></button>`}
 document.body.insertAdjacentHTML('beforeend',`<section id="architecturalFilmCatalog" class="window-film-catalog architectural-film-catalog hidden"><header class="order-center-header"><button class="order-center-brand" onclick="showOrderCenter()"><img loading="lazy" decoding="async" src="/quad-film-icon.png" alt="QUAD FILM"><span><b>QUAD FILM</b><small>ARCHITECTURAL FILM ORDERING</small></span></button><div><button class="order-home-button" onclick="showOrderCenter()">← PRODUCT CATEGORIES</button><button class="order-login-button" onclick="showLogin()">DEALER LOGIN</button></div></header><main class="window-film-main"><section class="window-film-intro"><span>04 · BUILDING PERFORMANCE</span><h1>Architectural Film Catalog</h1><p>Compare silver-sputter and copper-sputter architectural films. Every model below is supplied as a 1.52 m × 30 m roll.</p><div><b>HEAT CONTROL</b><b>HD VISION</b><b>NO SIGNAL INTERFERENCE</b><b>ANTI-SHATTER SUPPORT</b></div></section><section class="architectural-series-list">${architecturalFilmSeries.map(series=>`<article class="architectural-series"><header><div><span>${series.label}</span><h2>${series.title}</h2></div><p>${series.note}</p></header><div class="architectural-models">${series.models.map(entry=>architecturalFilmCard(series,entry)).join('')}</div></article>`).join('')}</section><section id="architecturalFilmQuickOrder" class="window-film-quick-order architectural-film-quick-order"><div><span>SELECTED ARCHITECTURAL FILM</span><h2 id="architecturalFilmSelectedModel">Select a model above</h2><p id="architecturalFilmSelectedDetail">1.52 m × 30 m roll · price and stock verified after sign-in</p></div><label>ROLL SIZE<select id="architecturalFilmSize" disabled><option value="1.52*30m">1.52 m × 30 m</option></select></label><label>QUANTITY<input id="architecturalFilmQty" type="number" min="1" value="1"></label><button type="button" onclick="addArchitecturalFilmOrder()">＋ ADD TO ORDER</button></section><section id="architecturalFilmSelectedList" class="window-film-selected-list hidden"><header><div><span>CURRENT ORDER</span><h2>Architectural Film Order List</h2></div><b id="architecturalFilmSelectedCount">0 ITEMS</b></header><div id="architecturalFilmSelectedRows"></div><button onclick="showDealerCheckout()">REVIEW ORDER &amp; CHECKOUT →</button><p>Live inventory and your customer price are verified again before Stripe payment.</p></section></main></section>`);
-window.showArchitecturalFilmCatalog=function(){showOnlyCustomerScreen('architecturalFilmCatalog');window.scrollTo({top:0,behavior:'auto'})};
+window.refreshArchitecturalFilmPrice=function(){
+  const quick=document.getElementById('architecturalFilmQuickOrder');
+  if(!quick?.dataset.model)return;
+  const signedIn=Boolean(token&&state?.customer);
+  const product=signedIn?catalogProductForSelection(quick.dataset.model,'1.52*30m',true):null;
+  delete quick.dataset.productSku;
+  if(product)quick.dataset.productSku=product.sku;
+  const price=Number.isFinite(product?.price)?`$${product.price.toFixed(2)} / roll`:
+    signedIn?'Dealer price unavailable':'Dealer price shown after sign-in';
+  const stock=product?` · ${catalogInventoryUtils().availableQty(product)} in stock`:'';
+  document.getElementById('architecturalFilmSelectedDetail').textContent=`1.52 m × 30 m · ${price}${stock}`;
+};
+window.showArchitecturalFilmCatalog=function(){
+  window.refreshArchitecturalFilmPrice();
+  showOnlyCustomerScreen('architecturalFilmCatalog');
+  window.scrollTo({top:0,behavior:'auto'});
+};
 window.selectArchitecturalFilm=function(button,seriesId,model){
   document.querySelectorAll('.architectural-models button').forEach(item=>item.classList.toggle('selected',item===button));
-  const quick=document.getElementById('architecturalFilmQuickOrder'),product=catalogProductForSelection(model,'1.52*30m',true),series=architecturalFilmSeries.find(item=>item.id===seriesId),entry=series?.models.find(item=>item.model===model);
-  quick.dataset.model=model;quick.dataset.series=series?.title||'Architectural Film';delete quick.dataset.productSku;if(product)quick.dataset.productSku=product.sku;
+  const quick=document.getElementById('architecturalFilmQuickOrder'),series=architecturalFilmSeries.find(item=>item.id===seriesId);
+  quick.dataset.model=model;quick.dataset.series=series?.title||'Architectural Film';
   document.getElementById('architecturalFilmSelectedModel').textContent=model;
-  const livePrice=product?.price!==null&&Number.isFinite(Number(product?.price))?`$${Number(product.price).toFixed(2)} / roll`:entry?.price?`$${entry.price.toFixed(2)} / roll`:'Dealer price shown after sign-in';
-  const stock=product&&state?.customer?` · ${catalogInventoryUtils().availableQty(product)} in stock`:'';
-  document.getElementById('architecturalFilmSelectedDetail').textContent=`1.52 m × 30 m · ${livePrice}${stock}`;
+  window.refreshArchitecturalFilmPrice();
   quick.scrollIntoView({behavior:'smooth',block:'center'});
 };
 window.addArchitecturalFilmOrder=function(){
