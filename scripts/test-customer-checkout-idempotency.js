@@ -268,6 +268,7 @@ async function run() {
     const swatchOrder = db.salesOrders.find(row=>row.id===swatchCheckout.body.orderId);
     assert.deepEqual(swatchOrder.customWrapColor,{code:'QD-0015',hex:'554033',finish:'matte',specification:'1.52 m × 18 m'});
     assert.equal(swatchOrder.customPrintedFilmMeters,18);
+    assert.match(swatchOrder.orderNo,/^SO-\d{8}-HQ-/);
     assert.equal(db.inventoryReservations.filter(row=>row.orderId===swatchOrder.id).length,0);
 
     const orderingSource = fs.readFileSync(path.join(root,'public/customer-ordering.js'),'utf8');

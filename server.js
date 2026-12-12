@@ -10001,6 +10001,9 @@ async function api(req, res) {
         customPrintedFilm:true,customerEnteredAmount:true,customPrintedFilmDescription:description,customPrintedFilmMeters:meters,customPrintedFilmPattern:pattern,customPrintedFilmVehicle:vehicle,customPrintedFilmDesignNotes:designNotes
       };
       if (fromSwatchBook) {
+        order.orderNo=salesOrderNumber(checkoutDb, order);
+        const profile=customer.deliveryProfile;
+        if (profile?.city && profile?.state) order.destinationRegion=[profile.city,profile.state,profile.country].filter(Boolean).join(', ');
         order.customerEnteredAmount=false;
         order.customWrapColor={code:customColorCode, hex:colorHex, finish:colorFinish.id, specification:`1.52 m × ${meters} m`};
         order.items[0].name=`${description} · ${order.customWrapColor.specification}`;

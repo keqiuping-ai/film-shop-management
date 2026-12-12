@@ -5955,7 +5955,31 @@ function customerNurtureView() {
 
 const views = {
   rollProduction() {
-    return `<section class="panel"><a class="btn primary" href="/roll-production.html" target="_blank" rel="noopener">${lang === 'zh' ? '打开卷材生产工具' : 'Open roll production tool'}</a></section>`;
+    const zh = lang === 'zh';
+    const tool = `<a class="btn primary" href="/roll-production.html" target="_blank" rel="noopener">${zh ? '按色号手动出稿' : 'Generate artwork by color code'}</a>`;
+    const finishes = zh ? {gloss:'定制亮面',matte:'定制哑光','silver-gloss':'定制银底亮面'} : {gloss:'Custom Gloss',matte:'Custom Matte','silver-gloss':'Custom Silver Gloss'};
+    const jobs = branchScopedRows(state.salesOrders || []).filter(order => order.customWrapColor && order.paymentEnvironment !== 'test')
+      .sort((a,b) => String(b.createdAt || b.date).localeCompare(String(a.createdAt || a.date)));
+    const rows = jobs.map(order => {
+      const color = order.customWrapColor;
+      const shipping = order.shippingAddress;
+      const destination = (shipping?.city && shipping?.state && [shipping.city, shipping.state, shipping.country].filter(Boolean).join(', '))
+        || order.destinationRegion || (order.customerAddress
+          ? (zh ? '见订单地址，待确认' : 'See order address, confirm destination')
+          : (zh ? '待确认' : 'To confirm'));
+      const orderNo = order.orderNo || order.id;
+      const qty = Number(order.items?.[0]?.qty || order.qty || 0);
+      const ready = order.paymentStatus === 'paid' && !/取消|退款|已出库|已发货|已完成|cancel|refund|shipped|complete/i.test(String(order.status || ''));
+      const reference = new URLSearchParams({code:color.code,finish:color.finish,reference:orderNo,rolls:String(qty)});
+      return `<tr><td>${escapeHtml(orderNo)}</td><td>${escapeHtml(order.customer)}</td>
+        <td>${escapeHtml(destination)}</td><td>${escapeHtml(color.code)} · ${escapeHtml(finishes[color.finish] || color.finish)}</td><td>${qty}</td>
+        <td>${escapeHtml(order.status || order.paymentStatus)}</td><td>${ready && finishes[color.finish] && qty > 0
+          ? `<a class="btn" href="/roll-production.html?${escapeHtml(reference.toString())}" target="_blank" rel="noopener">${zh ? '打开订单打印稿' : 'Open order artwork'}</a>` : '—'}</td></tr>`;
+    }).join('');
+    return `<section class="panel"><div class="panel-head"><h3>${zh ? '定制膜订单' : 'Custom wrap orders'}</h3>${tool}</div>
+      <p class="note">${zh ? '订单自动同步。已付款的订单可打开打印稿。每份整卷稿对应一卷，按订单卷数核对打印份数。' : 'Orders sync automatically. Open artwork for paid orders. Each full-roll file covers one roll. Match the print copies to the order quantity.'}</p>
+      <div class="table-wrap"><table><thead><tr>${(zh ? ['订单号','客户','收货地区','色号与工艺','卷数','订单状态','打印稿'] : ['Order #','Customer','Destination','Color & finish','Rolls','Status','Artwork']).map(label=>`<th>${label}</th>`).join('')}</tr></thead>
+      <tbody>${rows || `<tr><td colspan="7">${zh ? '当前范围内暂无定制膜订单' : 'No custom wrap orders in this scope'}</td></tr>`}</tbody></table></div></section>`;
   },
   recruiting() { return window.Recruiting ? window.Recruiting.render() : '<p class="note">Loading recruiting…</p>'; },
   clock() { return desktopClockView(); },
