@@ -31,7 +31,7 @@ button:disabled{opacity:.5;cursor:default}
 <div class="grid">
 <label>色号<input id="code" type="search" placeholder="例如 0001、QD-0027" autocomplete="off"></label>
 <label>膜材 / 表面<select id="finish">
-<option value="">选择订单工艺</option><option value="gloss">定制亮面</option><option value="matte">定制哑光</option><option value="silver-gloss">定制银底亮面</option>
+<option value="">选择订单工艺</option><option value="gloss">定制亮面</option><option value="matte">定制哑光</option><option value="silver-gloss">定制银底亮面</option><option value="silver-matte">定制银底哑面</option>
 </select></label>
 <label>成稿宽度（毫米）<input id="width" type="text" value="1510" readonly></label>
 <label>订单或膜材编号（选填）<input id="reference" placeholder="例如 FILM-02" maxlength="32"></label>
@@ -45,7 +45,7 @@ button:disabled{opacity:.5;cursor:default}
 </div>
 <label id="rip-option" class="rip-option" hidden><input id="rip" type="checkbox"> 保存到 Epson 待印文件夹</label>
 <p>在 Windows 的 Edge 或 Chrome 中，勾选待印文件夹后，首次保存请选择 Epson / RIP 正在监控的 Hot Folder。请先在 RIP 中关闭 Auto Print。</p>
-<p>所有稿件的成品宽度为 1510 毫米。导出的 PDF 只有整张纯色色面，色号和工艺在文件名里。亮面、哑光和银底用订单对应的实物膜材与覆膜工艺。</p>
+<p>所有稿件的成品宽度为 1510 毫米。导出的 PDF 只有整张纯色色面，色号和工艺在文件名里。请按订单选用对应膜材与覆膜。银底哑面使用银底膜材和哑光覆膜。</p>
 </section>
 <p id="status" role="status">正在验证生产权限…</p>
 </main>
@@ -103,7 +103,7 @@ for (const button of buttons) button.addEventListener('click', async () => {
   const mode = button.dataset.mode;
   const test = mode === 'test';
   const scaled = mode === 'scaled';
-  const finishName = {gloss:'Gloss',matte:'Matte','silver-gloss':'Silver-Gloss'}[finish];
+  const finishName = {gloss:'Gloss',matte:'Matte','silver-gloss':'Silver-Gloss','silver-matte':'Silver-Matte'}[finish];
   const name = [code, finishName, width + 'x' + (test ? 500 : 18000) + 'mm', test ? 'TEST' : scaled ? 'SCALE-10X' : 'FULL', reference].filter(Boolean).join('_') + '.pdf';
   exporting = true;
   sync();

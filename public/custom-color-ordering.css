@@ -35,6 +35,7 @@
 .custom-color-chip[data-finish="matte"] { background-image: linear-gradient(145deg, #fff2, transparent 65%); }
 .custom-color-chip[data-finish="gloss"] { background-image: linear-gradient(150deg, #fff1 20%, #fff8 38%, transparent 52%); }
 .custom-color-chip[data-finish="silver-gloss"] { background-image: linear-gradient(154deg, #0003 16%, #fffc 35%, transparent 50%, #fff5 75%, #0004); }
+.custom-color-chip[data-finish="silver-matte"] { background-image: linear-gradient(154deg, #0002, #fff4 40%, transparent 76%, #0002); }
 .custom-color-browser {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));

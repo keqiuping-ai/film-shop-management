@@ -13,7 +13,7 @@
   const copy = (english, chinese) => zh() ? chinese : english;
 
   function parse(value) {
-    return /^QD[-\s]?(\d{1,4})(?:\s+(MATTE|MAT|SILVER GLOSS|GLOSS))?$/i.exec(value.trim());
+    return /^QD[-\s]?(\d{1,4})(?:\s+(MATTE|MAT|SILVER[-\s]+(?:GLOSS|MATTE)|GLOSS))?$/i.exec(value.trim());
   }
 
   const vehicleImage = new Image();
@@ -80,7 +80,7 @@
     const ctx = canvas.getContext('2d');
     const pixels = new ImageData(new Uint8ClampedArray(sourcePixels.data), sourcePixels.width, sourcePixels.height);
     const rgb = hex.match(/../g).map(channel => parseInt(channel, 16));
-    const reflection = { matte: .09, gloss: .60, 'silver-gloss': .86 }[finish] ?? .30;
+    const reflection = { matte: .09, gloss: .60, 'silver-gloss': .86, 'silver-matte': .18 }[finish] ?? .30;
     for (let i = 0; i < pixels.data.length; i += 4) {
       if (!maskPixels[i + 3]) continue;
       const luminance = (pixels.data[i] * .2126 + pixels.data[i + 1] * .7152 + pixels.data[i + 2] * .0722) / 255;
@@ -219,7 +219,7 @@
       price.hidden = true;
       const size = document.createElement('p');
       size.textContent = `1.52 m × ${meters} m · ${copy('1 roll', '1 卷')}`;
-      const preferred = { MATTE: 'matte', MAT: 'matte', 'SILVER GLOSS': 'silver-gloss', GLOSS: 'gloss' }[match[2]?.toUpperCase()];
+      const preferred = { MATTE: 'matte', MAT: 'matte', 'SILVER GLOSS': 'silver-gloss', 'SILVER MATTE': 'silver-matte', GLOSS: 'gloss' }[match[2]?.toUpperCase().replace(/[-\s]+/g, ' ')];
       const pending = sessionStorage.getItem('quadCustomer.customColorFinish');
       sessionStorage.removeItem('quadCustomer.customColorFinish');
       let finish = finishes.find(entry => entry.id === (pending || preferred));

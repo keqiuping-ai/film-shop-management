@@ -70,7 +70,8 @@ const customWrapColors = require('./public/assets/wrap-colors/custom-colors.json
 const customWrapFinishes = [
   { id:'gloss', en:'Custom Gloss', zh:'定制亮面', price:1000 },
   { id:'matte', en:'Custom Matte', zh:'定制哑光', price:1200 },
-  { id:'silver-gloss', en:'Custom Silver Gloss', zh:'定制银底亮面', price:1200 }
+  { id:'silver-gloss', en:'Custom Silver Gloss', zh:'定制银底亮面', price:1200 },
+  { id:'silver-matte', en:'Custom Silver Matte', zh:'定制银底哑面', price:1200 }
 ];
 const CUSTOM_WRAP_ROLL_METERS = 18;
 const customFilmCheckoutRequestsInFlight = new Set();

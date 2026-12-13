@@ -236,11 +236,11 @@ async function run() {
     assert.equal(colorCatalog.response.status,200);
     assert.equal(colorCatalog.body.colors.length,2000);
     assert.equal(colorCatalog.body.colors[14],'554033');
-    assert.deepEqual(colorCatalog.body.finishes.map(({id})=>id),['gloss','matte','silver-gloss']);
+    assert.deepEqual(colorCatalog.body.finishes.map(({id})=>id),['gloss','matte','silver-gloss','silver-matte']);
     assert(colorCatalog.body.finishes.every(finish=>!Object.hasOwn(finish,'price')));
     const priceUrl = '/api/customer/custom-color-price?finish=';
     assert.equal((await request(priceUrl+'gloss')).response.status,401);
-    for (const [finish, price] of [['gloss',1000],['matte',1200],['silver-gloss',1200]]) {
+    for (const [finish, price] of [['gloss',1000],['matte',1200],['silver-gloss',1200],['silver-matte',1200]]) {
       const quote = await request(priceUrl+finish,{headers:customerHeaders});
       assert.equal(quote.response.status,200);
       assert.deepEqual(quote.body,{price,currency:'USD'});
@@ -264,7 +264,13 @@ async function run() {
     assert.equal(swatchRetry.body.orderId, swatchCheckout.body.orderId);
     assert.equal(stripePostCount,beforeSwatchRetry);
     assert.equal((await colorCheckout('QD-0015','silver-gloss','custom-swatch-test')).response.status,409);
+    const silverMatteCheckout = await colorCheckout('QD-0015','silver-matte','custom-silver-matte-test');
+    assert.equal(silverMatteCheckout.response.status,201,JSON.stringify(silverMatteCheckout.body));
+    assert.equal(silverMatteCheckout.body.total,1200);
+    assert.match(lastStripeFields['line_items[0][price_data][product_data][name]'], /QD-0015 Custom Silver Matte/);
     db = JSON.parse(fs.readFileSync(path.join(dataDir,'db.json'),'utf8'));
+    const silverMatteOrder = db.salesOrders.find(row=>row.id===silverMatteCheckout.body.orderId);
+    assert.deepEqual(silverMatteOrder.customWrapColor,{code:'QD-0015',hex:'554033',finish:'silver-matte',specification:'1.52 m × 18 m'});
     const swatchOrder = db.salesOrders.find(row=>row.id===swatchCheckout.body.orderId);
     assert.deepEqual(swatchOrder.customWrapColor,{code:'QD-0015',hex:'554033',finish:'matte',specification:'1.52 m × 18 m'});
     assert.equal(swatchOrder.customPrintedFilmMeters,18);
@@ -279,12 +285,12 @@ async function run() {
     assert.equal((await productionRequest(adminHeaders, '?orderId=' + swatchOrder.id)).response.status, 404, 'Test orders stay out of the production queue');
 
     // Simulate a live paid custom order in the disposable test database.
-    swatchOrder.paymentEnvironment = 'live';
-    swatchOrder.paymentStatus = 'paid';
-    swatchOrder.status = '待生产';
-    swatchOrder.items[0].qty = 2;
+    silverMatteOrder.paymentEnvironment = 'live';
+    silverMatteOrder.paymentStatus = 'paid';
+    silverMatteOrder.status = '待生产';
+    silverMatteOrder.items[0].qty = 2;
     fs.writeFileSync(path.join(dataDir,'db.json'), JSON.stringify(db));
-    const orderQuery = '?orderId=' + swatchOrder.id;
+    const orderQuery = '?orderId=' + silverMatteOrder.id;
     const staffEmail = 'wrap-staff@example.test';
     const password = 'TestWrap123!';
     const create = await request('/api/users', {
@@ -300,7 +306,7 @@ async function run() {
     const staffHeaders = {'Content-Type':'application/json', Authorization:'Bearer ' + staffLogin.body.token};
     const bootstrap = await request('/api/bootstrap', {headers:staffHeaders});
     assert.equal(bootstrap.body.data.salesOrders.length, 0);
-    const projected = bootstrap.body.data.wrapProductionOrders.find(row => row.id === swatchOrder.id);
+    const projected = bootstrap.body.data.wrapProductionOrders.find(row => row.id === silverMatteOrder.id);
     assert(projected?.ready);
     assert.equal(projected.qty, 2);
     assert(!Object.hasOwn(projected, 'customerAddress'));
@@ -314,11 +320,17 @@ async function run() {
     await setPrint(true);
     const details = await request(artworkPath + orderQuery, {headers:staffHeaders});
     assert.equal(details.body.order.code, 'QD-0015');
+    assert.equal(projected.finish, 'silver-matte');
+    assert.equal(details.body.order.finish, 'silver-matte');
     const pdf = await fetch('http://127.0.0.1:' + appPort + artworkPath + orderQuery, {
       method:'POST', headers:staffHeaders, body:JSON.stringify({code:'QD-0100',finish:'gloss',mode:'full'})
     });
     assert.equal(pdf.status, 200);
-    assert.match(await pdf.text(), /0\.33333333 0\.25098039 0\.20000000 scn/, 'PDF uses the real order color instead of request data');
+    assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+    const content = await pdf.text();
+    assert.match(content, /\/MediaBox \[0 0 1070\.0787402 12755\.9055118\] \/UserUnit 4/);
+    assert.doesNotMatch(content, /\/Subtype \/Image/);
+    assert.match(content, /0\.33333333 0\.25098039 0\.20000000 scn/, 'PDF uses the real order color instead of request data');
     await setPrint(false);
     assert.equal((await productionRequest(staffHeaders, orderQuery)).response.status, 403, 'Revocation applies to an already signed-in session');
 
