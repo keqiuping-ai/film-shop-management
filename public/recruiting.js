@@ -486,9 +486,84 @@
     return `<details class="rec-quarantine"><summary>${tr('同号短信待核对', 'Shared-number messages to review')} · ${rows.length}</summary><p class="rec-note">${tr('这些号码也关联其他档案，暂未自动分配。请核对发件人和上下文后跟进。', 'These numbers are shared with other records. Check the sender and context before following up.')}</p>${rows.map(message => `<article class="rec-quarantine-item"><strong>${h(message.from)}</strong><span class="rec-muted">${h(when(message.timestamp))}</span><p>${h(message.text)}</p><div class="rec-actions">${(message.candidateIds || []).map(id => action('candidate', id, findCandidate(id)?.name || tr('查看应聘者', 'View candidate'))).join('')}</div></article>`).join('')}</details>`;
   }
 
+  const sourceStates = {
+    verify:'待核实', linked:'关联等待', waiting:'等待回复', replied:'已回复 · 待处理', talk:'洽谈中',
+    hired:'确认录用', partner:'确认合作', paused:'暂停', declined:'已拒绝', bounce:'退信', stop:'拒联', closed:'已结束'
+  };
+  let tabFromLink = true;
+  let sourceFilter = 'all';
+  const prospects = () => data?.sourcing || [];
+  const sourceNav = () => `<button class="rec-tab ${tab==='sourcing'?'active':''}" data-rec-action="tab" data-rec-id="sourcing">${tr('主动猎聘','Sourcing')} · ${prospects().length}</button>`;
+  function sourcingBoard(today) {
+    const rows = prospects();
+    const due = r => !!r.steps.length && r.steps[0][0]<=today;
+    const filters = [
+      ['all','全部',()=>true],['person','个人招聘',r=>r.kind==='person'],['partner','渠道合作',r=>r.kind==='partner'],
+      ['waiting','等回复',r=>r.status==='waiting'],['replied','有回信',r=>r.messages.some(m=>!m.outgoing)],['due','今日及逾期',due]
+    ];
+    const filtered=rows.filter(filters.find(f=>f[0]===sourceFilter)[2]).sort((a,b)=>(a.steps[0]?.[0]||'9999').localeCompare(b.steps[0]?.[0]||'9999'));
+    return `<section id="recRoot" class="rec-center">
+      <header class="rec-hero"><div><div class="rec-eyebrow">QUAD FILM · LOS ANGELES</div><h2>主动猎聘</h2>
+      <p>12 月 31 日目标 · 洛杉矶外勤销售 2 人　｜　渠道合作单独统计</p>
+      <p>洛杉矶时间 · ${today}　按已导入的邮件统计，点击姓名查看原文</p></div>
+      <div class="rec-actions">${action('refresh','','刷新')}${canEdit()?action('source-import','','导入记录')+action('source-new','','＋ 新增线索',true):''}</div></header>
+      <div class="rec-stats">${[['已发邀约人数',rows.filter(r=>r.messages.some(m=>m.outgoing)).length],['已收回信',rows.flatMap(r=>r.messages).filter(m=>!m.outgoing).length],['确认录用',rows.filter(r=>r.status==='hired').length+' / 2'],['确认合作',rows.filter(r=>r.status==='partner').length]].map(([label,n])=>`<div class="rec-stat"><small>${label}</small><strong>${n}</strong></div>`).join('')}</div>
+      ${error?`<p class="rec-alert">${h(error)}</p>`:''}
+      <div class="rec-board"><div class="rec-board-head"><div class="rec-tabs">${sourceNav()}<button class="rec-tab" data-rec-action="tab" data-rec-id="candidates">应聘者</button><button class="rec-tab" data-rec-action="tab" data-rec-id="interviews">面试日程</button></div></div>
+      <div class="src-tools">${filters.map(([id,label,test])=>action('source-filter',id,label+' '+rows.filter(test).length,sourceFilter===id)).join('')}</div>
+      ${filtered.map(r=>`<button type="button" class="src-line" data-rec-action="source-detail" data-rec-id="${h(r.id)}">
+        <span><b>${h(r.name)}</b><small>${h(r.id)} · ${r.kind==='person'?'个人招聘':'渠道合作'}</small></span>
+        <span>${h(r.company)}<small>${h(r.role)}</small></span>
+        <span>${sourceStates[r.status]}<small>发 ${r.messages.filter(m=>m.outgoing).length}　收 ${r.messages.filter(m=>!m.outgoing).length}</small></span>
+        <span class="${due(r)?'src-due':''}">${r.steps.length?h(r.steps[0][0]):'—'}<small>${h(r.steps[0]?.[1]||'未安排')}</small></span></button>`).join('')||'<p class="src-tools">暂无符合条件的记录</p>'}</div></section>`;
+  }
+  function sourceDialog(id,bulk=false) {
+    const r=prospects().find(x=>x.id===id);
+    const edit=canEdit();
+    if ((id&&!r)||(!edit&&!r)) return;
+    const info=r?`<div><b>${h(r.company)} · ${h(r.role)}</b><p>${h(r.email||'未核实直邮')} · <a href="${h(r.source)}" target="_blank" rel="noopener noreferrer">来源资料 ↗</a></p>${h(r.note)}</div>
+      <section><b>下一步 · 洛杉矶时间</b>${r.steps.map(([d,t])=>`<p>${d}　${h(t)}</p>`).join('')||'　未安排'}</section>
+      <section><b>邮件往来 · ${r.messages.length}</b>
+      ${[...r.messages].reverse().map(m=>`<details class="src-mail"><summary>${m.outgoing?'发出':'收到'} · ${h(when(m.at))} · ${h(m.subject)}</summary>
+        <p>${h(m.from)} → ${h(m.to)}</p><a href="https://mail.google.com/mail/u/0/#all/${h(m.id)}" target="_blank" rel="noopener noreferrer">Gmail 原件 ↗</a><pre>${h(m.body)}</pre></details>`).join('')}</section>
+      <details><summary>操作记录 · 版本  ${r.history.length}</summary>${[...r.history].reverse().map(v=>`<p>${h(when(v.at))} · ${h(v.by)} · ${sourceStates[v.status]}　${h(v.memo)}<br>${h(v.steps.map(s=>s.join(' ')).join(' / '))}</p>`).join('')}</details>`:'';
+    const fields=bulk?`<label>选择 JSON 文件（rows 数组）<input type="file" id="srcFile" accept=".json"></label><label>或粘贴 JSON · 按编号增补邮件，重复邮件自动跳过<textarea id="srcJson"></textarea></label>`:
+      `${r?'':`<label>类型<select id="srcKind"><option value="person">个人招聘</option><option value="partner">渠道合作</option></select></label>
+      ${['编号','姓名','公司','职位与地区','来源网址 https://','备注'].map((k,i)=>`<label>${k}<input id="srcF${i}"></label>`).join('')}`}
+      ${r?.email?'':'<label>核实的直邮（可留空）<input id="srcEmail" type="email"></label>'}
+      <label>进度<select id="srcStatus">${Object.entries(sourceStates).map(([k,v])=>`<option value="${k}" ${r?.status===k?'selected':''}>${v}</option>`).join('')}</select></label>
+      <label>跟进计划 · 每行「YYYY-MM-DD 事项」，暂停或结束会清空计划<textarea id="srcSteps">${h((r?.steps||[]).map(s=>s.join(' ')).join('\n'))}</textarea></label>
+      <label>追加沟通记录<textarea id="srcMemo"></textarea></label>`;
+    openRecruitingModal(bulk?'导入猎聘记录':r?.name||'新增猎聘线索',`<div class="rec-dialog" data-rec-dialog="sourcing"><div id="recDialogError" role="alert"></div>${info}${edit?fields+'<small>只记录信息，不会发送邮件。拒联不可撤销。</small>':''}</div>`,edit?async()=>{
+      try {
+        let rows;
+        if(bulk){
+          const file=el('srcFile').files[0];
+          const doc=JSON.parse(file?await file.text():el('srcJson').value);
+          rows=doc.rows||doc;
+        } else {
+          const item=r?{id,revision:r.history.length}:{kind:el('srcKind').value,revision:0};
+          if(!r) ['id','name','company','role','source','note'].forEach((k,i)=>item[k]=el('srcF'+i).value.trim());
+          item.status=el('srcStatus').value;
+          item.email=r?.email||el('srcEmail').value.trim();
+          item.steps=el('srcSteps').value.split('\n').map(x=>x.trim()).filter(Boolean).map(x=>[x.slice(0,10),x.slice(10).trim()]);
+          item.memo=el('srcMemo').value.trim();
+          rows=[item];
+        }
+        return await saveMutation('/api/recruiting/sourcing',{rows});
+      } catch(e){dialogError(e.message);return false;}
+    }:closeModal);
+    if(!edit) el('modalSave').hidden=true;
+  }
+
   function renderPage(fetchData = true) {
     if (!checkIdentity()) return `<div id="recRoot" class="rec-center"><p>${tr('没有查看招聘资料的权限。', 'Recruiting access is required.')}</p></div>`;
+    if (fetchData && tabFromLink && typeof location!=='undefined') {
+      if (new URLSearchParams(location.search).get('view')==='sourcing') tab='sourcing';
+      tabFromLink=false;
+    }
     if (fetchData) setTimeout(() => load(), 0);
+    if (tab === 'sourcing') return sourcingBoard(localParts(Date.now()).date);
     const today = localParts(Date.now()).date;
     const counts = [
       ['today', tr('今日面试', 'Today’s interviews'), interviews().filter(item => localParts(item.startsAt).date === today && item.status !== 'cancelled').length, tr('洛杉矶当地时间', 'Los Angeles local time')],
@@ -496,7 +571,7 @@
       ['upcoming', tr('即将到来的面试', 'Upcoming interviews'), interviews().filter(item => ['scheduled', 'confirmed'].includes(item.status) && Date.parse(item.startsAt) >= Date.now()).length, tr('含等待确认的预约', 'Includes proposed appointments')],
       ['no_show', tr('未到场待跟进', 'No-show follow-up'), interviews().filter(item => item.status === 'no_show').length, tr('已人工标记未到场', 'Marked as no-show')]
     ];
-    return `<section id="recRoot" class="rec-center">${data?.settings?.preview ? `<div class="rec-banner">${tr('本地演示环境 · 示例资料仅用于验证，短信不会发送。', 'Local preview · Sample records are for verification; SMS is not sent.')}</div>` : ''}<header class="rec-hero"><div><div class="rec-eyebrow">QUAD FILM · PEOPLE</div><h2>${tr('短信邀约，线上面试', 'Invite by SMS. Interview online.')}</h2><p>${tr('汽车膜销售与业务开发优先 · 经销商合作 / 膜材批发', 'Automotive film sales & business development · Dealership partnerships / wholesale')}</p><p>${tr('短信邀请 → 确认时间 → 线上面试 → 记录评分', 'SMS invitation → confirm time → meet online → record scores')}</p></div><div class="rec-actions">${action('refresh', '', tr('刷新', 'Refresh'))}${canEdit() ? action('candidate', '', tr('＋ 新增应聘者', '+ Add candidate'), true) : ''}</div></header><div class="rec-stats">${counts.map(([key, title, count, note]) => `<button class="rec-stat ${scope === key ? 'selected' : ''}" data-rec-action="scope" data-rec-id="${key}"><small>${h(title)}</small><strong>${count}</strong><span>${h(note)}</span></button>`).join('')}</div>${error ? `<div class="rec-alert">${h(error)} ${tr('请点击刷新重试。', 'Select Refresh to retry.')}</div>` : ''}<div class="rec-board"><div class="rec-board-head"><div class="rec-tabs"><button class="rec-tab ${tab === 'candidates' ? 'active' : ''}" data-rec-action="tab" data-rec-id="candidates">${tr('应聘者', 'Candidates')} · ${candidates().length}</button><button class="rec-tab ${tab === 'interviews' ? 'active' : ''}" data-rec-action="tab" data-rec-id="interviews">${tr('面试日程', 'Interviews')}</button></div>${tab === 'candidates' ? `<div class="rec-filters"><input id="recSearch" aria-label="${tr('搜索应聘者', 'Search candidates')}" placeholder="${tr('搜索姓名、电话、经验…', 'Search name, phone, experience…')}" value="${h(query)}"><select id="recStatusFilter" aria-label="${tr('招聘状态', 'Recruiting status')}">${options([['', '全部状态', 'All statuses'], ...candidateStates], status)}</select><select id="recCandidateSort" aria-label="${tr('应聘者排序', 'Candidate ordering')}">${options([['applied', '申请时间最近 · 未核实置后', 'Latest application · unverified last'], ['created', '录入系统时间最近', 'Latest system entry']], candidateSort)}</select></div>` : `<button class="rec-text-button" data-rec-action="scope" data-rec-id="">${tr('显示全部日程', 'Show all interviews')}</button>`}</div><div id="recResults">${!data && loading ? empty(tr('正在读取招聘资料…', 'Loading recruiting records…'), '') : tab === 'candidates' ? candidateTable() : scheduleList()}</div></div><p class="rec-footer-note">${tr('短信通道', 'SMS channel')}: ${data?.sms?.configured ? tr('已配置', 'Configured') : tr('尚未配置或本地环境已关闭', 'Not configured or disabled locally')} · ${tr('评分仅作为人工招聘决策的参考；空白项表示尚未核实。', 'Scores support human review; blank dimensions have not been verified.')}${loadedAt ? ` · ${tr('更新于', 'Updated')} ${h(when(loadedAt))}` : ''}</p>${quarantineHtml()}</section>`;
+    return `<section id="recRoot" class="rec-center">${data?.settings?.preview ? `<div class="rec-banner">${tr('本地演示环境 · 示例资料仅用于验证，短信不会发送。', 'Local preview · Sample records are for verification; SMS is not sent.')}</div>` : ''}<header class="rec-hero"><div><div class="rec-eyebrow">QUAD FILM · PEOPLE</div><h2>${tr('短信邀约，线上面试', 'Invite by SMS. Interview online.')}</h2><p>${tr('汽车膜销售与业务开发优先 · 经销商合作 / 膜材批发', 'Automotive film sales & business development · Dealership partnerships / wholesale')}</p><p>${tr('短信邀请 → 确认时间 → 线上面试 → 记录评分', 'SMS invitation → confirm time → meet online → record scores')}</p></div><div class="rec-actions">${action('refresh', '', tr('刷新', 'Refresh'))}${canEdit() ? action('candidate', '', tr('＋ 新增应聘者', '+ Add candidate'), true) : ''}</div></header><div class="rec-stats">${counts.map(([key, title, count, note]) => `<button class="rec-stat ${scope === key ? 'selected' : ''}" data-rec-action="scope" data-rec-id="${key}"><small>${h(title)}</small><strong>${count}</strong><span>${h(note)}</span></button>`).join('')}</div>${error ? `<div class="rec-alert">${h(error)} ${tr('请点击刷新重试。', 'Select Refresh to retry.')}</div>` : ''}<div class="rec-board"><div class="rec-board-head"><div class="rec-tabs">${sourceNav()}<button class="rec-tab ${tab === 'candidates' ? 'active' : ''}" data-rec-action="tab" data-rec-id="candidates">${tr('应聘者', 'Candidates')} · ${candidates().length}</button><button class="rec-tab ${tab === 'interviews' ? 'active' : ''}" data-rec-action="tab" data-rec-id="interviews">${tr('面试日程', 'Interviews')}</button></div>${tab === 'candidates' ? `<div class="rec-filters"><input id="recSearch" aria-label="${tr('搜索应聘者', 'Search candidates')}" placeholder="${tr('搜索姓名、电话、经验…', 'Search name, phone, experience…')}" value="${h(query)}"><select id="recStatusFilter" aria-label="${tr('招聘状态', 'Recruiting status')}">${options([['', '全部状态', 'All statuses'], ...candidateStates], status)}</select><select id="recCandidateSort" aria-label="${tr('应聘者排序', 'Candidate ordering')}">${options([['applied', '申请时间最近 · 未核实置后', 'Latest application · unverified last'], ['created', '录入系统时间最近', 'Latest system entry']], candidateSort)}</select></div>` : `<button class="rec-text-button" data-rec-action="scope" data-rec-id="">${tr('显示全部日程', 'Show all interviews')}</button>`}</div><div id="recResults">${!data && loading ? empty(tr('正在读取招聘资料…', 'Loading recruiting records…'), '') : tab === 'candidates' ? candidateTable() : scheduleList()}</div></div><p class="rec-footer-note">${tr('短信通道', 'SMS channel')}: ${data?.sms?.configured ? tr('已配置', 'Configured') : tr('尚未配置或本地环境已关闭', 'Not configured or disabled locally')} · ${tr('评分仅作为人工招聘决策的参考；空白项表示尚未核实。', 'Scores support human review; blank dimensions have not been verified.')}${loadedAt ? ` · ${tr('更新于', 'Updated')} ${h(when(loadedAt))}` : ''}</p>${quarantineHtml()}</section>`;
   }
 
   function dialogError(message, ok = false) {
@@ -1349,6 +1424,10 @@
     const id = button.dataset.recId || '';
     switch (button.dataset.recAction) {
       case 'refresh': load(true); break;
+      case 'source-detail': sourceDialog(id); break;
+      case 'source-new': sourceDialog(''); break;
+      case 'source-import': sourceDialog('',true); break;
+      case 'source-filter': sourceFilter=id; repaint(); break;
       case 'candidate': openCandidate(id); break;
       case 'profile': openCandidateProfile(id); break;
       case 'analyze-saved-interview': analyzeSavedInterview(id, button); break;

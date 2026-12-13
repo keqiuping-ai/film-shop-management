@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict');
+const {mergeSourcing}=require('../lib/recruiting-sourcing');
+const actor={name:'QA'};
+const record={id:'P1',kind:'person',name:'Example',company:'Demo',role:'Rep',source:'https://example.org',status:'waiting',steps:[['2026-12-15','Check']],messages:[{from:'a@example.org',to:'b@example.org',outgoing:true,subject:'Hi',body:'Test',id:'123456789abc',thread:'123456789abc',at:'2026-12-13T08:12:24Z'}]};
+const {rows}=mergeSourcing([], [record],actor);
+assert.equal(mergeSourcing(rows,[record],actor).changed,0);
+assert.throws(()=>mergeSourcing(rows,[{...record,id:'P2'}],actor));
+assert.throws(()=>mergeSourcing(rows,[{...record,revision:0}],actor));
+const received=mergeSourcing(rows,[{id:'P1',messages:[{...record.messages[0],outgoing:false,id:'123456789abd'}]}],actor).rows;
+assert.equal(received[0].status,'replied');
+assert.equal(received[0].steps.length,0);
+assert.equal(rows[0].messages.length,1);
+const stopped=mergeSourcing(received,[{id:'P1',revision:2,status:'stop',steps:[]}],actor).rows;
+assert.throws(()=>mergeSourcing(stopped,[{...record,revision:3}],actor));
+assert.equal(mergeSourcing(stopped,[record],actor).changed,0);
+console.log('Sourcing checks passed');
