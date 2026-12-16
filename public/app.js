@@ -4913,7 +4913,9 @@ function fieldSalesAccountTable(accounts) {
     const nextAt = new Date(account.nextVisitAt || '').getTime();
     const overdue = Number.isFinite(nextAt) && nextAt < now && !['成交','暂停','无效'].includes(account.stage);
     return `<tr>
-      <td><strong>${escapeHtml(account.businessName)}</strong><small class="field-sales-muted">${escapeHtml(account.address || '')}</small></td>
+      <td><strong>${escapeHtml(account.businessName)}</strong>
+        ${account.keyAccount ? fieldSalesStatusPill(lang === 'zh' ? '★ 重点客户' : '★ Key account', 'good') : ''}
+        <small class="field-sales-muted">${escapeHtml([account.customerType, account.address].filter(Boolean).join(' · '))}</small></td>
       <td>${escapeHtml(account.contactName || '—')}<small class="field-sales-muted">${escapeHtml(account.phone || account.email || '')}</small></td>
       <td>${escapeHtml(account.assignedUserName || (lang === 'zh' ? '未分配' : 'Unassigned'))}</td>
       <td>${fieldSalesStatusPill(account.stage || '待拜访', account.stage === '成交' ? 'good' : 'info')}</td>
@@ -5460,6 +5462,17 @@ function fieldSalesUnassignedAccounts(accounts) {
   </section>`;
 }
 
+let fieldSalesKeyType = 'all';
+function fieldSalesKeyPanel(accounts) {
+  const keyAccounts = accounts.filter(account => account.keyAccount === true);
+  const rows = keyAccounts.filter(account => fieldSalesKeyType === 'all' || fieldSalesAccountTypeGroup(account) === fieldSalesKeyType);
+  const types = lang === 'zh' ? {all:'全部类型', architectural:'建筑膜', automotive:'汽车膜'} : {all:'All types', architectural:'Architectural', automotive:'Automotive'};
+  const picker = `<select aria-label="${lang === 'zh' ? '重点客户类型' : 'Key account type'}" onchange="fieldSalesKeyType=this.value; render()">
+    ${Object.entries(types).map(([key, name]) => `<option value="${key}" ${fieldSalesKeyType === key ? 'selected' : ''}>${name}</option>`).join('')}
+  </select>`;
+  return panel(`★ ${lang === 'zh' ? '重点客户' : 'Key accounts'} (${rows.length}/${keyAccounts.length})`, picker, fieldSalesAccountTable(rows));
+}
+
 function fieldSalesManagementView() {
   const data = state.fieldSales || {};
   if (!data.enabled || !data.canManage) return `<div class="empty-state">${lang === 'zh' ? '当前账号没有业务员管理权限。' : 'This account cannot manage field sales.'}</div>`;
@@ -5485,6 +5498,7 @@ function fieldSalesManagementView() {
   const unassignedAccounts = (data.accounts || []).filter(item => !item.assignedUserId);
   return `<div class="field-sales-management">
     <section class="field-sales-hero"><div><span>QUaD FIELD SALES</span><h2>${lang === 'zh' ? '业务员管理中心' : 'Field Sales Management Center'}</h2><p>${lang === 'zh' ? '每位业务员独立一栏，统一管理行动轨迹、名下客户、拜访计划、沟通总结、AI 建议和录音回放。' : 'One lane per salesperson for routes, assigned customers, visit plans, conversations, AI insights, and recordings.'}</p></div><div class="field-sales-hero-actions"><button class="btn" onclick="openFieldSalesPlan()">${lang === 'zh' ? '+ 安排拜访' : '+ Schedule visits'}</button><button class="btn primary" onclick="openFieldSalesAccount()">${lang === 'zh' ? '+ 新增 / 分配客户' : '+ Add / Assign customer'}</button></div></section>
+    ${fieldSalesKeyPanel(data.accounts || [])}
     ${fieldSalesUnassignedAccounts(unassignedAccounts)}
     ${fieldSalesRosterManager()}
     <section class="field-sales-employee-board"><header><div><h3>${lang === 'zh' ? '业务员拜访总览' : 'Salesperson visit overview'}</h3><p>${lang === 'zh' ? '打开业务员后默认显示全部历史拜访；可切换当天拜访、当天新增，并查看从上班到下班的完整路线。' : 'Open a salesperson to see all visits by default, switch to day visits or newly added customers, and review the complete clock-in-to-clock-out route.'}</p></div></header>${fieldSalesEmployeeLanes(people, data)}</section>
@@ -5557,6 +5571,14 @@ function openFieldSalesAccount(accountId = '') {
     <label><span>${lang === 'zh' ? '电话' : 'Phone'}</span><input id="fieldSalesPhone" value="${escapeHtml(account.phone || '')}"></label>
     <label><span>Email</span><input id="fieldSalesEmail" value="${escapeHtml(account.email || '')}"></label>
     <label><span>${lang === 'zh' ? '公司网站' : 'Website'}</span><input id="fieldSalesWebsite" value="${escapeHtml(account.website || '')}"></label>
+    <label><span>${lang === 'zh' ? '客户类型' : 'Customer type'}</span><select id="fieldSalesCustomerType">
+      ${[...new Set(['', '建筑膜客户', '汽车膜客户', account.customerType || ''])].map(type => `<option value="${escapeHtml(type)}" ${type === (account.customerType || '') ? 'selected' : ''}>${escapeHtml(lang === 'zh' ? type || '未分类' : ({'':'Unclassified','建筑膜客户':'Architectural film','汽车膜客户':'Automotive film'}[type] || type))}</option>`).join('')}
+    </select></label>
+    <label><span>${lang === 'zh' ? '客户分级' : 'Account tier'}</span><select id="fieldSalesTier">
+      <option value="standard">${lang === 'zh' ? '普通客户' : 'Standard'}</option>
+      <option value="key" ${account.keyAccount ? 'selected' : ''}>${lang === 'zh' ? '重点客户' : 'Key account'}</option>
+    </select></label>
+    <label class="wide"><span>${lang === 'zh' ? '下一步跟进' : 'Next action'}</span><textarea id="fieldSalesNextAction" maxlength="3000">${escapeHtml(account.nextAction || '')}</textarea></label>
     <label><span>${lang === 'zh' ? '客户阶段' : 'Stage'}</span><select id="fieldSalesStage">${['待拜访','拜访中','持续跟进','试用中','报价中','成交','暂停','无效'].map(value => `<option ${value === (account.stage || '待拜访') ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
     <label><span>${lang === 'zh' ? '回访周期（天）' : 'Cadence (days)'}</span><input id="fieldSalesCadence" type="number" min="1" max="365" value="${Number(account.cadenceDays || 7)}"></label>
     <label><span>${lang === 'zh' ? '下次回访时间' : 'Next visit'}</span><input id="fieldSalesNextVisit" type="datetime-local" value="${fieldSalesDateTimeInput(account.nextVisitAt)}"></label>
@@ -5596,12 +5618,14 @@ async function deleteFieldSalesAccount(accountId) {
 }
 
 async function saveFieldSalesAccount(accountId = '') {
-  const saveButton = document.getElementById('modalSave');
-  if (saveButton?.disabled) return;
+  // runModalSave already locks the button before invoking this callback.
   const value = id => String(document.getElementById(id)?.value || '').trim();
   const nextVisitValue = document.getElementById('fieldSalesNextVisit')?.value || '';
   const body = {
     businessName: value('fieldSalesBusinessName'), address: value('fieldSalesAddress'),
+    customerType: value('fieldSalesCustomerType'), keyAccount: value('fieldSalesTier') === 'key',
+    nextAction: value('fieldSalesNextAction'),
+    ...(!accountId && { source: '业务员管理中心' }),
     branchId: value('fieldSalesBranchId'),
     contactName: value('fieldSalesContact'), phone: value('fieldSalesPhone'), email: value('fieldSalesEmail'), website: value('fieldSalesWebsite'),
     assignedUserId: value('fieldSalesAssigned'), stage: value('fieldSalesStage'),
@@ -5609,32 +5633,16 @@ async function saveFieldSalesAccount(accountId = '') {
     nextVisitAt: nextVisitValue ? new Date(nextVisitValue).toISOString() : ''
   };
   if (!body.businessName || !body.address) return alert(lang === 'zh' ? '请填写客户门店名称和地址。' : 'Business name and address are required.');
-  if (saveButton) {
-    saveButton.disabled = true;
-    saveButton.setAttribute('aria-busy', 'true');
-    saveButton.textContent = lang === 'zh' ? '正在保存…' : 'Saving…';
-  }
-  try {
-    await api(accountId ? `/api/field-sales/accounts/${encodeURIComponent(accountId)}` : '/api/field-sales/accounts', {
-      method:accountId ? 'PUT' : 'POST',
-      body:JSON.stringify(body),
-      timeoutMs:15000
-    });
-    if (saveButton) saveButton.textContent = lang === 'zh' ? '✓ 保存成功' : '✓ Saved';
-    await sync({ silent:true });
-    closeModal();
-    setPage('fieldSales');
-    showActionFeedback(lang === 'zh'
-      ? `${accountId ? '客户资料修改' : '新客户创建'}成功，数据已经写入系统。`
-      : `${accountId ? 'Customer changes' : 'New customer'} saved successfully.`, 'success');
-  } catch (error) {
-    if (saveButton) {
-      saveButton.disabled = false;
-      saveButton.removeAttribute('aria-busy');
-      saveButton.textContent = lang === 'zh' ? '保存失败，请重试' : 'Save failed — retry';
-    }
-    showActionFeedback(`${lang === 'zh' ? '保存失败：' : 'Save failed: '}${error.message || (lang === 'zh' ? '未知错误' : 'Unknown error')}`, 'error');
-  }
+  await api(accountId ? `/api/field-sales/accounts/${encodeURIComponent(accountId)}` : '/api/field-sales/accounts', {
+    method: accountId ? 'PUT' : 'POST', body: JSON.stringify(body), timeoutMs: 30000
+  });
+  closeModal();
+  await sync({ silent:true });
+  setPage('fieldSales');
+  showActionFeedback(lang === 'zh'
+    ? `${accountId ? '客户资料修改' : '新客户创建'}成功，数据已经写入系统。`
+    : `${accountId ? 'Customer changes' : 'New customer'} saved successfully.`, 'success');
+  return { saved:true, feedbackShown:true };
 }
 
 async function analyzeFieldSalesVisit(id) {

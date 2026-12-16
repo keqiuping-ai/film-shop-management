@@ -458,6 +458,22 @@ async function run() {
   assert.equal(savedCustomer.assignedUserId, 'sales-prices');
   assert.deepEqual(savedCustomer.interestedProducts, ['汽车隔热膜','PPF 隐形车衣']);
   assert.equal(savedCustomer.currentProducts, 'Window film and ceramic coating');
+  const keyLead = await request('/api/field-sales/accounts', {
+    token:managerToken, method:'POST',
+    body:{ businessName:'Priority Glass', address:'Las Vegas, NV', lat:36.1, lng:-115.2,
+      customerType:'建筑膜客户', keyAccount:true, nextAction:'Check mail', nextVisitAt:'2026-12-18T18:00:00.000Z' }
+  });
+  assert.equal(keyLead.status, 201);
+  const lead = keyLead.body.fieldSales.accounts.find(row => row.businessName === 'Priority Glass');
+  assert.equal(lead.keyAccount, true);
+  const changed = await request('/api/field-sales/accounts/' + lead.id, {
+    token:managerToken, method:'PUT', body:{note:'Mail history'}
+  });
+  const reopened = changed.body.fieldSales.accounts.find(row => row.id === lead.id);
+  assert.equal(reopened.keyAccount, true);
+  assert.equal(reopened.customerType, '建筑膜客户');
+  assert.equal(reopened.nextAction, 'Check mail');
+  assert.equal(reopened.nextVisitAt, '2026-12-18T18:00:00.000Z');
 
   const editedVisit = await request(`/api/field-sales/visits/${directVisit.body.visit.id}`, {
     token:pricesToken, method:'PUT',
