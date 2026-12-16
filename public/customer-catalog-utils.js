@@ -16,6 +16,7 @@
   }
 
   function isKind(product, kind) {
+    if (product?.filmCutPack) return kind === 'color-wrap';
     const category = String(product?.category || '').toLowerCase();
     const text = productText(product).toLowerCase();
     const compact = normalize(text);
@@ -40,7 +41,7 @@
   function search(products, query, kind, limit = 10) {
     const needle = normalize(query);
     if (!needle) return [];
-    return (products || []).filter(product => isAvailable(product, kind) && [product.sku, product.model, product.name, product.specification]
+    return (products || []).filter(product => isAvailable(product, kind) && [product.sku, product.model, product.name, product.specification, product.filmCutPack?.model ? `TPU${product.filmCutPack.model}` : '']
       .some(value => normalize(value).includes(needle))).slice(0, Math.max(1, Number(limit) || 10));
   }
 

@@ -177,6 +177,7 @@ window.selectCustomPattern = function (button,name) {
 window.showColorWrapCatalog = function () {
   showOnlyCustomerScreen('colorWrapCatalog');
   activateWrapColorImages();
+  openRequestedFilmCutModel();
   window.scrollTo({top:0,behavior:'auto'});
 };
 
@@ -187,7 +188,7 @@ window.filterWrapSwatches = function (finish,button) {
 
 window.selectWrapSwatch = function (code,zh,en,color,finish) {
   document.querySelectorAll('.wrap-swatch').forEach(item=>item.classList.toggle('selected',item.querySelector('small').textContent.startsWith(code)));
-  fillQuickWrapOrder({code,name:`${zh} · ${en}`,finish,color});
+  if(!fillFilmCutWrapOrder(code))fillQuickWrapOrder({code,name:`${zh} · ${en}`,finish,color});
 };
 
 window.addSelectedWrapColor = function () {
@@ -222,14 +223,21 @@ window.addManualWrapColor = function () {
   const code=document.getElementById('manualWrapCode').value.trim().toUpperCase();
   const name=document.getElementById('manualWrapName').value.trim();
   const sizeSelect=document.getElementById('manualWrapSize'),size=sizeSelect.value,sizeLabel=sizeSelect.selectedOptions[0]?.textContent||size;
-  const product=quickOrder.dataset.productSku?catalogInventoryUtils().findBySku(state?.products||[],quickOrder.dataset.productSku,'color-wrap'):catalogProductForSelection(code,size,true);
+  const selectedPack=sizeSelect.selectedOptions[0];
+  const selectedSku=selectedPack?.dataset.cutSku||quickOrder.dataset.productSku;
+  const product=selectedSku?catalogInventoryUtils().findBySku(state?.products||[],selectedSku,'color-wrap'):catalogProductForSelection(code,size,true);
   if(!code||!name||!size||!product||!catalogInventoryUtils().isAvailable(product,'color-wrap')){alert(inventorySearchCopy('color-wrap','select'));return;}
-  appendWrapSelection({code:product.model||product.sku,name:product.name||name,color:quickOrder.dataset.color||'#888',finish:quickOrder.dataset.finish||'库存型号',size:product.specification||size,sizeLabel:product.specification||sizeLabel,sku:product.sku,qty:Math.max(1,Number(document.getElementById('manualWrapQty').value||1))});
+  const qty = selectedPack?.dataset.packs ? Number(selectedPack.dataset.packs) : Math.max(1, Number(document.getElementById('manualWrapQty').value || 1));
+  const packLabel = product.filmCutPack ? `${qty} × 3 m · ${qty * 3} m total` : '';
+  appendWrapSelection({code:product.model||product.sku,name:product.name||name,color:quickOrder.dataset.color||'#888',finish:quickOrder.dataset.finish||'库存型号',size:product.specification||size,sizeLabel:packLabel||product.specification||sizeLabel,sku:product.sku,qty});
   document.querySelector('#wrapSelectedRows .wrap-selected-row:last-child').dataset.directSku=product.sku;
   document.getElementById('manualWrapCode').value='';
   document.getElementById('manualWrapName').value='';
   sizeSelect.innerHTML='<option value="">选择后自动带入</option>';
   document.getElementById('manualWrapQty').value=1;
+  sizeSelect.onchange=null;
+  sizeSelect.disabled=true;
+  document.getElementById('manualWrapQty').disabled=false;
   quickOrder.dataset.finish='';
   quickOrder.dataset.color='';
   delete quickOrder.dataset.productSku;
@@ -332,7 +340,62 @@ function selectRealWrapSwatch(button,color,{scroll=true}={}) {
     fillQuickWrapOrder({code:color.code,name:color.name,finish:color.finish,product:matches.length===1?matches[0]:null,defaultSize:''});
     return;
   }
-  fillQuickWrapOrder({code:color.code,name:color.name,finish:color.finish,color:'#777'});
+  if(!fillFilmCutWrapOrder(color.code))fillQuickWrapOrder({code:color.code,name:color.name,finish:color.finish,color:'#777'});
+}
+
+function filmCutModel(value) {
+  const match = wrapModelSearchKey(value).match(/qd(110|288|28)(?![0-9])/);
+  return match ? `QD${match[1]}` : '';
+}
+
+function openRequestedFilmCutModel() {
+  const params = new URLSearchParams(location.search);
+  if (params.get('catalog') !== 'color-wrap') return;
+  const model = filmCutModel(params.get('model'));
+  if (model && token && state?.customer) fillFilmCutWrapOrder(model);
+}
+
+function fillFilmCutWrapOrder(code) {
+  const model = filmCutModel(code);
+  if (!model) return false;
+  const all = state?.products || [];
+  const priced = all.filter(product => catalogInventoryUtils().isAvailable(product,'color-wrap'));
+  const pack = priced.find(product => product.filmCutPack?.model === model);
+  const rolls = priced.filter(product => !product.filmCutPack &&
+    (filmCutModel(product.sku) === model || filmCutModel(product.model) === model));
+  if (!pack) {
+    if (rolls.length && model !== 'QD110') return false;
+    fillQuickWrapOrder({code:model,name:model,defaultSize:'',scroll:false});
+    return true;
+  }
+
+  fillQuickWrapOrder({code:model,name:pack.name,product:pack,scroll:false});
+  const sizes = document.getElementById('manualWrapSize');
+  const qty = document.getElementById('manualWrapQty');
+  const zh = catalogLocale() === 'zh-CN';
+  sizes.replaceChildren();
+  sizes.disabled = false;
+  const available = Math.floor(catalogInventoryUtils().availableQty(pack));
+  for (let count = 1; count <= available; count += 1) {
+    const label = zh ? `${count * 3} 米（${count} 包 × 3 米） · $${count * pack.price}` :
+      `${count * 3} m (${count} × 3 m packs) · $${count * pack.price}`;
+    const option = new Option(label, `${pack.sku}:${count}`);
+    option.dataset.cutSku = pack.sku;
+    option.dataset.packs = String(count);
+    sizes.add(option);
+  }
+  for (const roll of rolls) {
+    const option = new Option(`${roll.specification} · ${zh ? '整卷' : 'Full roll'} · $${roll.price}`, roll.sku);
+    option.dataset.cutSku = roll.sku;
+    sizes.add(option);
+  }
+  sizes.onchange = () => {
+    const selected = sizes.selectedOptions[0];
+    qty.disabled = Boolean(selected.dataset.packs);
+    qty.value = selected.dataset.packs || 1;
+  };
+  sizes.onchange();
+  return true;
 }
 
 function fillQuickWrapOrder({code,name,finish='库存型号',color='#888',product=null,defaultSize='1.52*18m',scroll=true}) {
@@ -345,6 +408,11 @@ function fillQuickWrapOrder({code,name,finish='库存型号',color='#888',produc
   else delete quickOrder.dataset.productSku;
   const sizeSelect=document.getElementById('manualWrapSize');
   const size=product?.specification||defaultSize;
+  sizeSelect.disabled=true;
+  sizeSelect.onchange=null;
+  const qtyInput=document.getElementById('manualWrapQty');
+  qtyInput.disabled=false;
+  qtyInput.value=1;
   sizeSelect.innerHTML='';
   const option=document.createElement('option');
   option.value=size;
@@ -667,7 +735,7 @@ window.addPpfInventoryProduct=function(){
 };
 window.searchColorWrapInventory=function(value){
   document.getElementById('wrapProductionOrder').hidden=true;
-  const quick=document.querySelector('.wrap-manual');delete quick.dataset.productSku;document.getElementById('manualWrapName').value='';document.getElementById('manualWrapSize').innerHTML='<option value="">选择后自动带入</option>';
+  const quick=document.querySelector('.wrap-manual');delete quick.dataset.productSku;document.getElementById('manualWrapQty').disabled=false;document.getElementById('manualWrapSize').disabled=true;document.getElementById('manualWrapName').value='';document.getElementById('manualWrapSize').innerHTML='<option value="">选择后自动带入</option>';
   renderCatalogInventoryResults({value,kind:'color-wrap',resultsId:'manualWrapSuggestions',selectProduct:window.selectColorWrapInventoryProduct});
   const query=wrapModelSearchKey(value);
   if(!query)return;
@@ -693,6 +761,7 @@ window.searchColorWrapInventory=function(value){
 window.selectColorWrapInventoryProduct=function(sku){
   const product=catalogInventoryUtils().findBySku(state?.products||[],sku,'color-wrap');
   if(!product)return;
+  if(product.filmCutPack&&fillFilmCutWrapOrder(product.filmCutPack.model))return;
   fillQuickWrapOrder({code:product.model||product.sku,name:catalogProductName(product),finish:'库存型号',color:'#888',product});
 };
 function windowFilmSearchCopy(key){
@@ -1040,6 +1109,7 @@ login=async function(){
   if(token&&state&&window.quadResumeCustomWrapPayment){window.quadResumeCustomWrapPayment=false;window.showColorWrapCatalog();setTimeout(()=>window.submitCustomPrintedFilmPayment(),0);return}
   if(token&&state&&window.quadResumeDealerCheckout){window.quadResumeDealerCheckout=false;window.showDealerCheckout()}
   if(token&&state){const resumeCatalog=sessionStorage.getItem('quadCustomer.resumeCatalog');if(resumeCatalog){sessionStorage.removeItem('quadCustomer.resumeCatalog');openProductCategory(resumeCatalog)}}
+  if(token&&state&&new URLSearchParams(location.search).get('catalog')==='color-wrap'&&filmCutModel(new URLSearchParams(location.search).get('model')))window.showColorWrapCatalog();
   if(token&&state&&window.quadResumeWrapPurchase){
     window.quadResumeWrapPurchase=false;
     if(!wrapProductionForm.hidden)wrapProductionForm.requestSubmit();

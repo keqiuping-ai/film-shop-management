@@ -6035,7 +6035,7 @@ const views = {
   },
   inventory() {
     const adjustmentAction = user?.role === 'owner' && hasPerm('inventoryEdit')
-      ? `<button class="btn" onclick="openRfidManagement()">${lang === 'zh' ? 'RFID扫码枪与标签' : 'RFID scanners & tags'}</button><button class="btn" onclick="openInventoryAdjustmentImport()">${lang === 'zh' ? '导入盘点调整' : 'Import count adjustment'}</button>`
+      ? `<button class="btn" onclick="openRfidManagement()">${lang === 'zh' ? 'RFID扫码枪与标签' : 'RFID scanners & tags'}</button><button class="btn" onclick="openFilmCutPacks()">${lang === 'zh' ? '分切 3 米包装' : 'Cut 3 m packs'}</button><button class="btn" onclick="openInventoryAdjustmentImport()">${lang === 'zh' ? '导入盘点调整' : 'Import count adjustment'}</button>`
       : '';
     return `${panel(lang === 'zh' ? '分店库存范围' : 'Inventory Scope', adjustmentAction, `${inventoryBranchControls()}<p class="note">${lang === 'zh' ? '公司总库存是控制总账；各分店是明细账；无法可靠判断的历史库存只进入“待确认分店”。' : 'Company inventory is the control total. Unknown historical allocations remain pending.'}</p>`)}
     <div class="panel inventory-document-panel"><div class="panel-head"><div><h3>${lang === 'zh' ? '库存单' : 'Inventory List'}</h3><p class="note">${lang === 'zh' ? '当前库存总表；默认显示约 5 条，更多商品请搜索或在表内滚动。' : 'Current stock. About five rows are visible; search or scroll inside the table for more.'}</p></div>${hasPerm('inventoryEdit') ? `<button class="btn primary" onclick="openProduct()">${t('addNew')}</button>` : ''}</div>${inventorySearchBox()}<div id="inventorySearchResults">${productTable(searchedProducts(), true, 'inventory-stock-table-scroll')}</div></div>
@@ -6981,6 +6981,52 @@ function setInventoryBranch(value) {
   inventoryBranchFilter = String(value ?? 'all');
   localStorage.setItem('filmShopCloud.inventoryBranch', inventoryBranchFilter);
   render();
+}
+
+function openFilmCutPacks() {
+  const zh = lang === 'zh';
+  const sources = (state.products || []).filter(product => !product.filmCutPack &&
+    /QD(?:110|288|28)(?!\d)/i.test(product.sku) && String(product.unit || '').toLowerCase() === 'roll');
+  const title = zh ? '分切 3 米包装' : 'Cut 3 m packs';
+  const branchName = id => id === 'las-vegas' ? (zh ? '拉斯维加斯' : 'Las Vegas') : (zh ? '洛杉矶' : 'Los Angeles');
+  const select = `<label>${zh ? '原卷 SKU' : 'Source roll SKU'}<select id="filmCutSku"><option value="">${zh ? '请选择原卷型号' : 'Select a roll SKU'}</option>${sources.map(p => `<option value="${escapeHtml(p.sku)}">${escapeHtml(p.sku)} · ${escapeHtml(p.specification)}</option>`).join('')}</select></label>`;
+  let preview, requestId;
+  openModal(title, `${select}<div id="filmCutPreview" aria-live="polite"></div>`, async () => {
+    const rolls = Object.fromEntries(preview.rows.map(row => [row.branchId, Number(document.getElementById(`filmCut-${row.branchId}`).value)]));
+    const snapshot = Object.fromEntries(preview.rows.map(row => [row.branchId, row.rolls]));
+    const result = await api('/api/inventory-cut-packs/apply', { method: 'POST', body: JSON.stringify({ sku: preview.sku, requestId, rolls, snapshot }) });
+    state = result.data;
+    broadcastDataChange();
+    closeModal();
+    render();
+    const summary = result.batch.rows.map(row => `${branchName(row.branchId)} ${row.packs} ${zh ? '包' : 'packs'}`).join(' · ');
+    showActionFeedback(`${result.batch.packSku} · ${summary}`);
+    return { saved: true, feedbackShown: true };
+  });
+  const picker = document.getElementById('filmCutSku');
+  const box = document.getElementById('filmCutPreview');
+  const save = document.getElementById('modalSave');
+  save.disabled = true;
+  save.textContent = zh ? '确认分切入库' : 'Post cut packs';
+  picker.onchange = async () => {
+    save.disabled = true;
+    preview = null;
+    box.textContent = '';
+    const sku = picker.value;
+    if (!sku) return;
+    try {
+      const plan = await api('/api/inventory-cut-packs/preview', { method: 'POST', body: JSON.stringify({ sku }) });
+      if (picker.value !== sku || !picker.isConnected) return;
+      preview = plan;
+      requestId = crypto.randomUUID();
+      box.innerHTML = `<p><strong>${escapeHtml(plan.packSku)}</strong> · ${plan.packsPerRoll} ${zh ? '包／卷' : 'packs per roll'} · ${currency.format(plan.price)} ${zh ? '／包' : 'per pack'}</p>
+        <p class="note">${zh ? '按门店填写实际已分切的整卷数量。上限已扣除订单、调拨和标签占用。' : 'Enter rolls physically cut at each branch. The limit protects order, transfer and tagged stock.'}</p>
+        ${plan.rows.map(row => `<p><label>${branchName(row.branchId)} · ${zh ? '原卷' : 'rolls'} ${row.rolls} · ${zh ? '可分切' : 'eligible'} ${row.maxRolls} · ${zh ? '整卷标签' : 'Tagged rolls'} ${row.tagged} · ${zh ? '未结订单/预留' : 'Order holds'} ${row.reserved + row.openOrderQty}<input id="filmCut-${row.branchId}" type="number" step="1" min="0" max="${row.maxRolls}" value="${row.suggestedRolls}"></label></p>`).join('')}`;
+      save.disabled = !plan.rows.some(row => row.maxRolls > 0);
+    } catch (error) {
+      if (picker.value === sku) box.textContent = error.message;
+    }
+  };
 }
 
 function inventoryAdjustmentPreviewHtml(preview) {
