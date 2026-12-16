@@ -334,6 +334,8 @@
   });
   const stockOrder = window.addManualWrapColor;
   window.addManualWrapColor = (...args) => {
+    const choice = document.getElementById('manualWrapSize').selectedOptions[0];
+    if (choice?.dataset.cutSku) return stockOrder(...args);
     const value = document.getElementById('manualWrapCode').value.trim();
     if (!parse(value) && !/^QD-/i.test(value)) return stockOrder(...args);
     search.value = value;
