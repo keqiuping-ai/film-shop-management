@@ -847,7 +847,7 @@ const writePermissions = {
   users: 'usersManage'
 };
 
-const ownerGrantedPermissions = ['websiteMessagesReceive', 'wrapProductionView', 'wrapProductionPrint'];
+const ownerGrantedPermissions = ['websiteMessagesReceive', 'petOrdersManage', 'wrapProductionView', 'wrapProductionPrint'];
 const permissionLabels = [
   ['jobsView', '浏览施工订单', 'Browse job orders'],
   ['jobsCreate', '新增施工订单', 'Create job orders'],
@@ -897,6 +897,7 @@ const permissionLabels = [
   ['usersManage', '管理员工账号和权限', 'Manage users and permissions'],
   ['wrapProductionView', '查看定制膜生产订单', 'View custom wrap production orders'],
   ['wrapProductionPrint', '生成生产打印稿（含查看订单）', 'Generate production artwork (includes order access)'],
+  ['petOrdersManage', '管理宠物车贴订单、原图、样稿和发货', 'Manage pet decal orders, photos, proofs and shipping'],
   ['websiteMessagesReceive', '接收网站客户留言（查看、提醒和回复）', 'Receive website customer messages (view, notifications, and replies)'],
   ['customerCodexChat', '允许与客服 Codex 沟通', 'Communicate with Customer Service Codex'],
   ['aiRulesEdit', '管理AI客服（含API、自动回复和全部规则）', 'Manage AI service, API, auto reply, and all rules'],
@@ -13368,7 +13369,7 @@ function roleDefaultPermissions(role) {
   const all = Object.fromEntries(permissionLabels.map(([key]) => [key, true]));
   const byRole = {
     owner: all,
-    manager: { ...all, fieldSalesManage: false, customerCodexChat: false, websiteMessagesReceive: false, wrapProductionView: false, wrapProductionPrint: false },
+    manager: { ...all, fieldSalesManage: false, customerCodexChat: false, websiteMessagesReceive: false, petOrdersManage: false, wrapProductionView: false, wrapProductionPrint: false },
     frontdesk: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true },
     sales: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true, fieldSalesView: true, fieldSalesEdit: true },
     clerk: { ...none, jobsView: true, jobsCreate: true, jobsEdit: true, pricingView: true, inventoryView: true, ordersView: true, ordersEdit: true, shipmentsView: true, shipmentsEdit: true, schedulesView: true, schedulesEdit: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, expensesView: true, expensesEdit: true, reimbursementsView: true, reimbursementsCreate: true },

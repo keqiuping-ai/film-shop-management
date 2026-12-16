@@ -65,7 +65,7 @@ const CUSTOM_PRINTED_FILM_SKU = 'CUSTOM-PRINTED-FILM';
 const SOLAR_BRONZE_SKU = 'TPUQD-YMXL2018';
 const SOLAR_BRONZE_REQUEST_ID = 'production-TPUQD-YMXL2018-20261211';
 const { pdfFor: rollProductionPdf } = require('./lib/roll-production');
-const ownerGrantedPermissions = ['websiteMessagesReceive', 'wrapProductionView', 'wrapProductionPrint'];
+const ownerGrantedPermissions = ['websiteMessagesReceive', 'petOrdersManage', 'wrapProductionView', 'wrapProductionPrint'];
 const customWrapColors = require('./public/assets/wrap-colors/custom-colors.json');
 const customWrapFinishes = [
   { id:'gloss', en:'Custom Gloss', zh:'定制亮面', price:1000 },
@@ -2114,6 +2114,7 @@ function defaultPermissions(role) {
     fullFinanceView: false,
     usersManage: false,
     websiteMessagesReceive: false,
+    petOrdersManage: false,
     wrapProductionView: false,
     wrapProductionPrint: false,
     customerCodexChat: false,
@@ -2123,7 +2124,7 @@ function defaultPermissions(role) {
   const all = Object.fromEntries(Object.keys(none).map(k => [k, true]));
   const byRole = {
     owner: all,
-    manager: { ...all, fieldSalesManage: false, customerCodexChat: false, websiteMessagesReceive: false, wrapProductionView: false, wrapProductionPrint: false },
+    manager: { ...all, fieldSalesManage: false, customerCodexChat: false, websiteMessagesReceive: false, petOrdersManage: false, wrapProductionView: false, wrapProductionPrint: false },
     frontdesk: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true },
     sales: { ...none, jobsView: true, jobsCreate: true, pricingView: true, ordersView: true, ordersEdit: true, shipmentsView: true, schedulesView: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, reimbursementsView: true, reimbursementsCreate: true, fieldSalesView: true, fieldSalesEdit: true },
     clerk: { ...none, jobsView: true, jobsCreate: true, jobsEdit: true, pricingView: true, inventoryView: true, ordersView: true, ordersEdit: true, shipmentsView: true, shipmentsEdit: true, schedulesView: true, schedulesEdit: true, leadsView: true, leadsEdit: true, prospectsView: true, prospectsEdit: true, expensesView: true, expensesEdit: true, reimbursementsView: true, reimbursementsCreate: true },
@@ -9505,7 +9506,36 @@ const voiceAgentReady = (async () => {
 })();
 voiceAgentReady.catch(()=>console.warn('QUAD Voice Agent unavailable; check dedicated storage configuration.'));
 
+// Load the private pet ledger only on its own routes, independently of wholesale orders.
+let petOrderService;
+function getPetOrderService() {
+  petOrderService ||= require('./lib/pet-orders/service')({ dataDir: DATA_DIR, stripeFormRequest, stripeGetRequest });
+  return petOrderService;
+}
+async function respondPet(req, res, event = null) {
+  try {
+    let staffAccess = false;
+    if (!event && req.url.startsWith('/api/pet/admin/')) {
+      const person = currentUser(req, readDb());
+      if (!person || !canAccess(person, 'petOrdersManage')) {
+        return send(res, person ? 403 : 401, { error: { code: 'admin_required', message: 'Access denied.' } });
+      }
+      staffAccess = true;
+    }
+    const service = getPetOrderService();
+    const result = event ? await service.webhook(event) : await service.handle(req, staffAccess);
+    const body = Buffer.from(await result.arrayBuffer());
+    res.writeHead(result.status, { ...Object.fromEntries(result.headers), 'Cache-Control': 'private, no-store' });
+    res.end(body);
+  } catch (error) {
+    console.error('Pet orders unavailable', error.code || error.name);
+    if (!res.headersSent) return send(res, 503, { error: { code: 'unavailable', message: 'Orders are temporarily unavailable.' } });
+    res.end();
+  }
+}
+
 async function api(req, res) {
+  if (req.url.startsWith('/api/pet/')) return respondPet(req, res);
   if (req.url.startsWith('/api/retail/')) { await retailService.handle(req,res,new URL(req.url,`http://${req.headers.host}`)); return; }
   const db = readDb();
   const url = new URL(req.url, `http://${req.headers.host}`);
@@ -9602,6 +9632,18 @@ async function api(req, res) {
     let event;
     try { event = JSON.parse(rawBody); } catch { return send(res, 400, { error:'Invalid Stripe event.' }); }
     const session = event.data?.object || {};
+    if (session.metadata?.quad_pet_order_id || session.metadata?.flow === 'pet_decal') {
+      return respondPet(req, res, event);
+    }
+    // Stripe also supports refunds without charge metadata. Leave other business flows alone.
+    if (event.type === 'charge.refunded' && session.payment_intent && fs.existsSync(path.join(DATA_DIR, 'pet-orders', 'orders.sqlite'))) {
+      try {
+        if (await getPetOrderService().ownsCharge(session)) return respondPet(req, res, event);
+      } catch {
+        console.error('Pet refund lookup unavailable');
+        if (process.env.PET_ORDERS_MODE === 'live') return send(res, 503, { error: 'Refund reconciliation unavailable' });
+      }
+    }
     // These standalone deposits are reconciled in Stripe, outside the customer-order ledger.
     if (session.metadata?.flow === 'retail_custom_deposit') return send(res, 200, { received:true });
     if ((db.customerCheckoutEvents || []).some(row => row.id === event.id)) return send(res, 200, { received:true, duplicate:true });
