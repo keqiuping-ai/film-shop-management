@@ -66,6 +66,145 @@
       flag(pretty(statuses, stage(order)))
     ];
   }
+  // Keep page responses, consented visits and orders separate. None is a person count.
+  function funnelView(api, authorized) {
+    const en = document.documentElement.lang.startsWith('en') || document.querySelector('#langToggle')?.textContent.trim() === '中文';
+    const t = (zh, english) => en ? english : zh;
+    const timezone = 'America/Los_Angeles';
+    const date = new Intl.DateTimeFormat('sv-SE', {timeZone:timezone});
+    const local = en ? new Intl.DateTimeFormat('en-US', {timeZone:timezone, dateStyle:'medium', timeStyle:'short'}) : clock;
+    const labels = {
+      all:t('全部来源','All sources'),
+      meta_duo01:t('Meta A · 车门特写','Meta A · Close-up'),
+      meta_duo02:t('Meta B · 双门同屏','Meta B · Both doors'),
+      tt_duo01:t('TikTok A · 车门特写','TikTok A · Close-up'),
+      tt_duo02:t('TikTok B · 双门同屏','TikTok B · Both doors'),
+      other:t('其他或未知来源','Other or unknown')
+    };
+    function picker(name, options) {
+      const el = node('select');
+      el.setAttribute('aria-label', name);
+      for (const [key,label] of options) el.add(new Option(label,key));
+      return el;
+    }
+    const period = picker(t('统计日期','Report period'),[
+      ['days=1',t('今天','Today')],['days=1&offset=1',t('昨天','Yesterday')],
+      ['days=3',t('近 3 天','Last 3 days')],['days=7',t('近 7 天','Last 7 days')]
+    ]);
+    const source = picker(t('广告来源','Ad source'),Object.entries(labels));
+    const root = node('section','qp-funnel');
+    const body = node('div');
+    const summary = node('span','qp-muted');
+    const toolbar = group(period,source,summary);
+    toolbar.classList.add('qp-period');
+    root.hidden = true;
+    root.append(toolbar,body);
+    const muted = text => node('p','qp-muted',text);
+    const counts = ['responses','loads','views','configure','select','checkout','redirect','errors',
+      'orders','sessions','paid','waiting','refunded','cancels','netCents','dropView','dropConfigure','dropCheckout','active'];
+    let data, sequence = 0;
+    function render() {
+      if (!data) return;
+      const {rows, since, from, to, asOf} = data;
+      const day = date.format(new Date(since));
+      const available = day <= to;
+      const active = rows.find(r => r.ad === source.value);
+      const n = count => count.toLocaleString(en ? 'en-US' : 'zh-CN');
+      const measured = count => available ? n(count) : '—';
+      const interval = from === to ? to : from + ' – ' + to;
+      summary.textContent = interval + t(' · 洛杉矶时间 · 更新至 ',' · Los Angeles · Updated ') + local.format(new Date(asOf));
+      const grid = node('div','qp-stage-grid');
+      const visits = panel(t('访问步骤 · 仅统计同意的访问','Visit steps · Opted-in visits'));
+      const stages = node('div','qp-stages');
+      stages.append(node('span','qp-muted',t('步骤','Stage')),node('span','qp-muted',t('到达次数','Reached')),node('span','qp-muted',t('停在这步','Last step')));
+      for (const [label,key,drop] of [
+        [t('打开商品页','Viewed product'),'views','dropView'],
+        [t('打开选款框','Opened options'),'configure','dropConfigure'],
+        [t('点击结账','Clicked checkout'),'checkout','dropCheckout'],
+        [t('发起 Stripe 跳转','Started redirect'),'redirect',null]
+      ]) {
+        const stage = node('div');
+        const track = node('progress');
+        track.max = Math.max(1,active.views);
+        track.value = active[key];
+        track.setAttribute('aria-hidden','true');
+        stage.append(node('span',null,label),track);
+        stages.append(stage,node('strong',null,measured(active[key])),
+          node('span',drop && active[drop] && available ? 'qp-loss' : '',drop ? measured(active[drop]) : '—'));
+      }
+      visits.append(stages,group(
+        flag(t('手选款式或门别 ','Selected options ') + measured(active.select)),
+        flag(t('结账报错 ','Checkout errors ') + measured(active.errors),active.errors && available ? 'qp-amber' : ''),
+        flag(t('仍在观察 ','Still open ') + measured(active.active))
+      ),muted(t('每次访问在每步只计一次。30 分钟没有新操作才标记为停留，无法判断具体离开原因。可沿用默认选项。发起跳转不代表 Stripe 页面已打开。',
+        'Each visit counts once per step. Last step is estimated after 30 minutes of inactivity. Visitors may use defaults. Starting a redirect does not confirm Stripe loaded or explain why a visit ended.')));
+      const orders = panel(t('订单与收款 · 按下单日','Orders by date created'));
+      for (const [label,key] of [
+        [t('创建订单','Orders created'),'orders'],[t('已生成 Stripe 结账链接','Stripe links created'),'sessions'],
+        [t('有链接，仍未付款','Link issued, unpaid'),'waiting'],[t('从 Stripe 取消并返回','Returned after canceling on Stripe'),'cancels'],
+        [t('已全额退款','Fully refunded'),'refunded'],[t('已付款，扣除全额退款单','Paid, excluding full refunds'),'paid'],
+        [t('退款后实收 · 含运费和税','Net receipts incl. shipping and tax'),'netCents']
+      ]) {
+        const item = group(node('span',null,label),node('strong',null,key === 'netCents' ? amount(active[key]) : n(active[key])));
+        item.classList.add('qp-count');
+        if (key === 'paid' || key === 'netCents') item.classList.add('qp-green');
+        orders.append(item);
+      }
+      orders.append(muted(t('订单包含未同意统计的客户。取消返回和待付款可重叠，不能据此判断扣款失败或客户在 Stripe 的哪一栏停下。',
+        'Orders include visitors who declined analytics. Cancellations can overlap unpaid orders. Neither shows a card decline or the last Stripe field.')));
+      grid.append(visits,orders);
+      const top = group(node('strong',null,t('商品页响应 ','Page responses ') + measured(active.responses)),
+        node('strong',null,t('页面运行 ','Store loads ') + measured(active.loads)),
+        node('span',null,t('页面启动并取得配置后计为运行。含刷新，尽量排除已知爬虫，隐私设置可能造成漏记。两项均按次统计。',
+          'Loads count successful settings requests after startup. Both counts include reloads, filter known bots where possible and may miss privacy-protected traffic.')));
+      top.classList.add('qp-response');
+      if (day >= from) top.append(node('span',null,t('网页统计始于 ','Website measurement started ') + local.format(new Date(since))));
+      const comparison = panel(t('各来源对比','Compare sources'));
+      const table = node('table','qp-source-table');
+      const columns = [
+        [t('来源','Source'),'ad'],[t('响应','Served'),'responses'],[t('运行','Loads'),'loads'],[t('访问','Visits'),'views'],
+        [t('选款框','Options'),'configure'],[t('点结账','Checkout'),'checkout'],[t('实付单','Paid'),'paid']
+      ];
+      const head = table.createTHead().insertRow();
+      for (const [label] of columns) { const th=node('th',null,label); th.scope='col'; head.append(th); }
+      const tbody = table.createTBody();
+      for (const ad of Object.keys(labels)) {
+        const row = rows.find(r => r.ad === ad);
+        const tr = tbody.insertRow();
+        if (row === active) tr.className = 'qp-current-source';
+        const name = node('th',null,labels[ad]); name.scope='row'; tr.append(name);
+        for (const [label,key] of columns.slice(1)) {
+          const cell = tr.insertCell();
+          cell.dataset.label = label;
+          cell.textContent = key === 'paid' ? n(row[key]) : measured(row[key]);
+        }
+      }
+      comparison.append(table);
+      body.replaceChildren(top,grid,comparison);
+    }
+    async function load() {
+      const seq = ++sequence;
+      data = null;
+      summary.textContent = '';
+      body.replaceChildren(node('p','qp-empty',t('正在读取统计…','Loading report…')));
+      try {
+        const result = await api('/funnel?' + period.value);
+        if (seq !== sequence || !authorized()) return;
+        if (!Array.isArray(result.rows) || !Object.keys(labels).every(ad => result.rows.some(r =>
+          r.ad === ad && counts.every(k => Number.isSafeInteger(r[k]) && r[k] >= 0))) ||
+          ![result.asOf,result.since,result.from,result.to].every(d => Number.isFinite(Date.parse(d)))) throw Error();
+        data = result;
+        render();
+      } catch {
+        if (seq !== sequence || !authorized()) return;
+        data = null;
+        body.replaceChildren(node('p','qp-note qp-error',t('统计暂时无法读取，请刷新重试。','Report unavailable. Refresh to retry.')));
+      }
+    }
+    period.onchange = load;
+    source.onchange = render;
+    return {root,load,t};
+  }
   const errorLabels = {
     link_unavailable: '此订单暂时不能找回链接，请核对订单、付款状态和原始下单时间。',
     proof_locked: '当前状态不能上传样稿，请刷新核对。', approval_required: '请先确认收款且最新版样稿已获客户批准。',
@@ -159,9 +298,23 @@
 
     const title = node('h2', null, '宠物车贴订单');
     const indicators = node('div', 'qp-row');
-    const refresh = button('刷新', () => load(offset, history));
+    const report = funnelView(api, authorized);
+    const refresh = button('刷新', () => report.root.hidden ? load(offset,history) : report.load());
     const back = button('订单列表', () => content.classList.remove('qp-show-detail'), 'qp-back');
-    const header = group(back, title, indicators, refresh, button('关闭', () => close()));
+    const reportLabel = report.t('访问与成交','Visits & orders');
+    const toggle = button(reportLabel, () => {
+      const open = report.root.hidden;
+      report.root.hidden = !open;
+      content.hidden = indicators.hidden = back.hidden = open;
+      dialog.classList.toggle('qp-report-open',open);
+      toggle.setAttribute('aria-expanded',String(open));
+      title.textContent = open ? reportLabel : '宠物车贴订单';
+      toggle.textContent = open ? report.t('返回订单','Back to orders') : reportLabel;
+      refresh.textContent = open ? report.t('刷新','Refresh') : '刷新';
+      if (open) { report.root.scrollTop = 0; report.load(); }
+    });
+    toggle.setAttribute('aria-expanded','false');
+    const header = group(back, title, indicators, toggle,refresh,button(report.t('关闭','Close'), () => close()));
     header.classList.add('qp-head');
     const search = node('form','qp-search');
     const term = node('input');
@@ -181,7 +334,7 @@
     const pages = group(previous,total,following); pages.classList.add('qp-pages');
     side.append(search,rows,pages);
     content.append(side,detail);
-    dialog.append(header,feedback,content);
+    dialog.append(header,feedback,content,report.root);
     document.body.append(dialog);
     dialog.showModal();
     function updateRows() {

@@ -15908,6 +15908,18 @@ const mainHttpServer = http.createServer((req, res) => {
   // handful of endpoints passed req explicitly, leaving large snapshots
   // uncompressed and making slow connections look like an application freeze.
   res._quadRequest = req;
+  // Aggregate only completed shop responses. Do not retain the request or
+  // its URL, IP, query string or browser headers in shop reporting.
+  if (req.method === 'GET' && req.url.startsWith('/pets/') && process.env.PET_STOREFRONT_ENABLED === 'true') {
+    try {
+      const info = require('./lib/pet-orders/funnel').delivery(req);
+      if (info) res.once('finish', () => {
+        if (res.statusCode === 200 || res.statusCode === 304) {
+          try { getPetOrderService().recordDelivery(info); } catch { /* optional */ }
+        }
+      });
+    } catch { /* optional */ }
+  }
   if (req.url.startsWith('/pets/api/')) {
     respondPet(req,res).catch(() => { if (!res.headersSent) send(res,503,{error:'Store unavailable'}); else res.end(); });
   } else if (req.url === '/pets' || req.url.startsWith('/pets?') || req.url.startsWith('/pets/')) {

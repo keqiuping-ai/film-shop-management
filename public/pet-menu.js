@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   if (window.QuadPetMenu) return;
-  const version = '8';
+  const version = '9';
   let scriptReady, styleReady;
   function identity() {
     const ctx = window.getQuadCallContext?.();

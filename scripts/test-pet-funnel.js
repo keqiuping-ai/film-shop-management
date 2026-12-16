@@ -1,0 +1,89 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { DatabaseSync } = require('node:sqlite');
+const { randomUUID } = require('node:crypto');
+const { openFunnel, delivery, validEvent } = require('../lib/pet-orders/funnel');
+
+const ad = 'meta_duo02';
+const tags = {utm_source:'meta',utm_content:ad,utm_medium:'paid_social',utm_campaign:'pets_us_2612'};
+const path = '/pets/?' + new URLSearchParams(tags);
+const get = (url, headers={}) => delivery({method:'GET',url,headers});
+function setup(t, iso = '2026-12-16T20:00:00Z') {
+  const sql = new DatabaseSync(':memory:');
+  t.after(()=>sql.close());
+  sql.exec('CREATE TABLE orders(id TEXT PRIMARY KEY,created_at TEXT,data TEXT,payment_status TEXT,payment_total INTEGER,checkout_session_id TEXT)');
+  let time = Date.parse(iso);
+  const clock = () => time;
+  return { sql, clock, f:openFunnel(sql,clock), advance:ms=>{time+=ms;} };
+}
+test('Delivery uses only fixed labels and excludes private traffic, bots and preloads',()=>{
+  assert.deepEqual(get(path+'&fbclid=discard'),{ad,kind:'responses'});
+  assert.deepEqual(get('/pets/api/config',{'x-pet-entry':ad}),{ad,kind:'loads'});
+  assert.equal(get(path+'&utm_content='+ad).ad,'other');
+  assert.equal(get(path.replace('meta_duo02','tt_duo01')).ad,'other');
+  assert.equal(get(path.replace('meta_duo02','tt_duo02').replace('=meta','=tiktok')).ad,'tt_duo02');
+  for (const suffix of ['&checkout=canceled','&order=example','&token=x','&session_id=example','&test=1','&qa=1']) {
+    assert.equal(get(path+suffix),undefined);
+  }
+  for (const headers of [{dnt:'1'},{'sec-gpc':'1'},{'sec-purpose':'prefetch'},{'user-agent':'facebookexternalhit/1.1'},
+    {'user-agent':'Googlebot/2.1'},{'sec-fetch-dest':'image'}]) assert.equal(get(path,headers),undefined);
+  assert.equal(get('/pets/api/config'),undefined);
+  assert.equal(get('/pets/api/config',{'x-pet-entry':'user@example.invalid'}),undefined);
+});
+test('No identity fields or client-supplied money. Visits deduplicate and only age out after 30 minutes',t=>{
+  const {f,sql,advance,clock}=setup(t);
+  const visit=randomUUID(), data={visit,ad,step:'view'};
+  for (const value of [null,[],{...data,step:'paid'},{...data,amount:16900},{...data,ad:'anything'},
+    {...data,email:'test@example.invalid'},{...data,visit:'not-an-id'}]) assert.equal(validEvent(value),false);
+  f.served(get(path)); f.served(get(path)); f.served(get('/pets/api/config',{'x-pet-entry':ad}));
+  for (const step of ['view','configure','select','error','checkout','checkout','view']) f.event({...data,step});
+  f.event({...data,ad:'meta_duo01'});
+  let row=f.report(1,0).rows[0];
+  assert.deepEqual([row.responses,row.loads,row.views,row.configure,row.select,row.checkout,row.errors,row.paid],[2,1,1,1,1,1,1,0]);
+  assert.equal(sql.prepare('SELECT length(digest) AS len FROM pet_shop_visit').get().len,32);
+  assert.ok(!JSON.stringify(f.report(1,0)).includes(visit));
+  advance(1799999);
+  assert.equal(f.report(1,0).rows[0].active,1);
+  advance(1);
+  assert.equal(f.report(1,0).rows[0].dropCheckout,1);
+  f.event({...data,step:'redirect'});
+  row=openFunnel(sql,clock).report(1,0).rows[0];
+  assert.deepEqual([row.redirect,row.dropCheckout,row.active,row.paid],[1,0,0,0]);
+  advance(31*86400000);
+  f.report(7,0);
+  for (const table of ['pet_shop_counter','pet_shop_visit']) assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM '+table).get().n,0);
+});
+test('Checkout, cancellation and verified net receipts stay separate, excluding QA and test sessions',t=>{
+  const {f,sql,clock}=setup(t);
+  const put=sql.prepare('INSERT INTO orders VALUES(?,?,?,?,?,?)');
+  function add(id,status,refund=0,session='cs_live_example',custom={}) {
+    const data={flow:'pay_first',...tags,_payment:{refundedCents:refund},...custom};
+    put.run(id,new Date(clock()).toISOString(),JSON.stringify(data),status,20000,session);
+  }
+  add('draft','unpaid',0,null);
+  add('return','unpaid'); add('a','paid'); add('b','partially_refunded',1000); add('c','refunded',20000);
+  add('test','paid',0,'cs_test_example'); add('qa','paid',0,undefined,{utm_campaign:'qa_only'});
+  add('other','paid',0,undefined,{utm_content:'unrecognized'}); add('old','paid',0,undefined,{flow:'other'});
+  const returned=sql.prepare("SELECT * FROM orders WHERE id='return'").get();
+  f.returned(returned); f.returned(returned);
+  const row=f.report(1,0).rows.find(r=>r.ad===ad);
+  assert.deepEqual([row.orders,row.sessions,row.waiting,row.cancels,row.paid,row.refunded,row.netCents],[5,4,1,1,2,1,39000]);
+  sql.exec("UPDATE orders SET payment_status='paid' WHERE id='return'");
+  const all=f.report(1,0).rows[0];
+  assert.deepEqual([all.paid,all.netCents,all.cancels,all.waiting,all.views],[4,79000,0,0,0]);
+});
+test('Pacific sales days span 23 hours in spring and 25 hours in fall',t=>{
+  for (const [start,hours] of [['2026-03-08T08:00:00Z',23],['2026-11-01T07:00:00Z',25]]) {
+    const {f,sql,clock,advance}=setup(t,start);
+    for (const delta of [-1,0,hours*3600000-1,hours*3600000]) {
+      sql.prepare('INSERT INTO orders VALUES(?,?,?,?,?,?)').run(String(delta),new Date(clock()+delta).toISOString(),
+        JSON.stringify({flow:'pay_first'}),'paid',100,'cs_live_example');
+    }
+    assert.equal(f.report(1,0).rows[0].paid,2);
+    advance(hours*3600000);
+    assert.equal(f.report(1,1).rows[0].paid,2);
+    assert.equal(f.report(1,0).rows[0].paid,1);
+  }
+});
