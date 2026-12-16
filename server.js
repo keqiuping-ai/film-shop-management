@@ -8605,6 +8605,17 @@ async function sendReminderEmail(to, subject, text) {
 let websiteGmailTransport = null;
 let websiteGmailTransportKey = '';
 
+async function verifyPetEmailTransport(authenticate) {
+  const user = String(process.env.GMAIL_SMTP_USER || '').trim().toLowerCase();
+  const pass = String(process.env.PET_GMAIL_APP_PASSWORD || process.env.GMAIL_SMTP_APP_PASSWORD || '').replace(/\s+/g,'');
+  if (authenticate && (!user || !pass)) return false;
+  const transport = nodemailer.createTransport({
+    service:'gmail', secure:true, connectionTimeout:15000, greetingTimeout:15000, socketTimeout:20000,
+    ...(authenticate ? {auth:{user,pass}} : {})
+  });
+  try { return await transport.verify(); } finally { transport.close(); }
+}
+
 async function sendWebsiteCustomerEmail(to, subject, text, pet = false) {
   const gmailUser = String(process.env.GMAIL_SMTP_USER || '').trim().toLowerCase();
   const gmailAppPassword = String((pet === true && process.env.PET_GMAIL_APP_PASSWORD) || process.env.GMAIL_SMTP_APP_PASSWORD || '').replace(/\s+/g, '');
@@ -9513,6 +9524,7 @@ voiceAgentReady.catch(()=>console.warn('QUAD Voice Agent unavailable; check dedi
 let petOrderService, petShopAssets;
 function getPetOrderService() {
   petOrderService ||= require('./lib/pet-orders/service')({ dataDir: DATA_DIR, stripeFormRequest, stripeGetRequest,
+    verifyEmail: verifyPetEmailTransport,
     sendEmail: (to, subject, text) => sendWebsiteCustomerEmail(to,subject,text,true) });
   return petOrderService;
 }
@@ -15920,7 +15932,7 @@ const mainHttpServer = http.createServer((req, res) => {
   if (config.publicUrl) console.log(`Public URL: ${config.publicUrl}`);
   console.log(`Listen host: ${HOST}, port: ${PORT}`);
   console.log('Default login: admin@filmshop.local / admin123');
-  if (process.env.PET_EMAIL_ENABLED === 'true' && process.env.PET_ORDERS_MODE === 'live') {
+  if (process.env.PET_EMAIL_ENABLED === 'on_verify' && process.env.PET_ORDERS_MODE === 'live') {
     try { getPetOrderService(); } catch { console.warn('Pet mail queue unavailable.'); }
   }
   startDailyBackupWorker();

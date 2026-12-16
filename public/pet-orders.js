@@ -367,7 +367,15 @@
       ]));
       if (paid && !refunded && o.flow === 'pay_first' && o.email && !['completed','canceled'].includes(o.status)) {
         if (o.deferPhotos || o.status === 'awaiting_approval') {
-          detail.append(node('p','qp-muted','人工跟进 · ' + (o.deferPhotos ? '提醒客户上传照片和车辆资料' : '请客户查看并确认最新样稿') + '。仅联系订单中已核实的邮箱或电话。'));
+          const receipt = o.notifications?.find(n=>o.deferPhotos ? n.kind==='confirmation' :
+            n.kind==='proof' && n.revision===o.latestProofId);
+          const followUp = o.deferPhotos ? '提醒客户上传照片和车辆资料' : '请客户查看并确认最新样稿';
+          const advice = receipt?.state === 'accepted' ? '发信服务已接收通知，尚不能确认收件。无需重复发送。' :
+            receipt?.state === 'review' ? '邮件投递情况不明，请先核对已发邮件记录，再决定是否人工联系。' :
+            o.emailNoticesEnabled && ['queued','leased','sending','retry'].includes(receipt?.state)
+              ? '自动邮件正在处理，稍后刷新查看结果。无需重复发送。'
+              : '请人工跟进，' + followUp + '。只联系订单中已核实的邮箱或电话。';
+          detail.append(node('p','qp-muted',advice));
         }
         if (initial.owner) {
           const copyLink = button('复制客户专属链接',async () => {
@@ -416,7 +424,7 @@
           if (o.latestProofId && !window.confirm('更换后原确认失效，需要客户重新确认，继续吗？')) return;
           const body = new FormData();
           body.append('file',selectedFile);
-          change(o,'/proof','POST',body,'样稿已保存，等待客户确认。请核实客户收到了审稿入口。');
+          change(o,'/proof','POST',body,'样稿已保存，等待客户确认。请查看本单的通知状态。');
         }, 'qp-primary');
         photos.append(node('p','qp-muted','JPG、PNG、WebP，每张最多 10 MB。'),group(file,upload));
       }
@@ -450,9 +458,9 @@
       detail.append(photos,delivery,order,money);
       if (o.notifications?.length) {
         const mail = panel('订单邮件');
-        const kinds = {confirmation:'支付确认',photos:'补图提醒',proof:'样稿确认',shipped:'发货通知'};
+        const kinds = {confirmation:'付款与补图链接',proof:'审稿链接'};
         const labels = {queued:'待发送',leased:'准备中',sending:'发送中',retry:'稍后重试',accepted:'发信服务已接收',skipped:'已跳过',failed:'发送失败',review:'结果不明，请核实后再处理'};
-        mail.append(fields(o.notifications.map(n=>[kinds[n.kind]||n.kind, (labels[n.state]||n.state)+' · '+when(n.updatedAt)])));
+        mail.append(fields(o.notifications.map(n=>[(kinds[n.kind]||n.kind)+(n.kind==='proof'&&n.revision!==o.latestProofId?'（旧版）':''), (labels[n.state]||n.state)+' · '+when(n.updatedAt)])));
         detail.append(mail);
       }
     }
