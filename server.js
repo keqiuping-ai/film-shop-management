@@ -3907,6 +3907,98 @@ function filmCutPackPreview(db, sku) {
   return { sku, packSku, ...details, packsPerRoll, price: FILM_CUT_PACK_PRICE, rows };
 }
 
+function postFilmCutPackBatch(current, plan, requested, requestId, user) {
+  const sku = plan.sku;
+  const payloadKey = JSON.stringify([sku, requested]);
+  const next = structuredClone(current);
+  const source = next.products.find(product => product.sku === sku);
+  const now = new Date().toISOString();
+  const movementDate = dateInTimezone(next.settings?.timezone || 'America/Los_Angeles', 0);
+  const batchId = id();
+  const costPerMeter = Number(source.cost || 0) / plan.rollMeters;
+  let pack = next.products.find(product => product.sku === plan.packSku);
+  if (!pack) {
+    pack = {
+      id: id(), sku: plan.packSku, model: plan.packSku, specification: `${plan.width}*3m`,
+      name: `${plan.model} · ${plan.model === 'QD110' ? 'Carbon Fiber' : plan.model === 'QD28' ? 'Gloss Crystal Black' : source.name} · 3 m pack`, category: source.category, unit: 'pack',
+      qty: 0, cost: 0, wholesale: FILM_CUT_PACK_PRICE, retail: FILM_CUT_PACK_PRICE, reorder: 0,
+      portalVisible: true, portalPurchasable: true, portalImageUrl: source.portalImageUrl || '',
+      portalDescription: 'Each pack contains one 3 m length. Multiple packs ship as separate 3 m lengths.',
+      filmCutPack: { model: plan.model, meters: FILM_CUT_PACK_METERS }
+    };
+    next.products.push(pack);
+  }
+  for (const tier of next.portalPriceTiers || []) (tier.prices ||= {})[pack.sku] = FILM_CUT_PACK_PRICE;
+  const totalPacks = requested.reduce((sum, qty) => sum + qty * plan.packsPerRoll, 0);
+  const oldQty = Number(pack.qty || 0);
+  pack.cost = Math.round((oldQty * Number(pack.cost || 0) + totalPacks * costPerMeter * FILM_CUT_PACK_METERS) / (oldQty + totalPacks) * 10000) / 10000;
+  const rows = plan.rows.flatMap((row, index) => {
+    const rolls = requested[index];
+    if (!rolls) return [];
+    const packs = rolls * plan.packsPerRoll;
+    const consumedRolls = packs * FILM_CUT_PACK_METERS / plan.rollMeters;
+    const common = { date: movementDate, branchId: row.branchId, filmCutPackBatchId: batchId,
+      createdAt: now, createdBy: user.name || user.email, createdByUserId: user.id, salesOrderId: '',
+      note: `${plan.model} 分切：${rolls} 卷 → ${packs} 包，每包 3 米` };
+    for (const movement of [
+      { ...common, id: id(), sku, type: 'out', qty: consumedRolls },
+      { ...common, id: id(), sku: pack.sku, type: 'in', qty: packs }
+    ]) {
+      next.movements.push(movement);
+      applyMovement(next, movement);
+    }
+    return [{ branchId: row.branchId, rolls, packs, remainingRolls: branchStockQty(next, sku, row.branchId), totalPacks: branchStockQty(next, pack.sku, row.branchId) }];
+  });
+  if (plan.model === 'QD110' || (plan.model === 'QD28' && FILM_CUT_BRANCHES.every(branchId => branchStockQty(next, sku, branchId) < 1))) {
+    source.portalPurchasable = false;
+  }
+  const backup = createInventoryAdjustmentBackup(current, requestId);
+  const batch = { id: batchId, requestId, payloadKey, sku, packSku: pack.sku, rows, backupFileName: backup.fileName, appliedAt: now };
+  (next.filmCutPackBatches ||= []).push(batch);
+  audit(next, user, 'cut-film-into-packs', {
+    collection: 'movements', recordId: batchId, recordLabel: pack.sku,
+    detail: `${plan.model} 分切入库 ${totalPacks} 包，每包 3 米`, after: batch
+  });
+  writeDb(next);
+  Object.assign(current, next);
+  return { batch, data: next };
+}
+
+// Initial conversion explicitly requested on 2026-12-16. Limits are based on
+// the verified LV/LA inventory screen, and each source can be applied only once.
+function applyDecemberFilmCutPackConversion() {
+  if (process.env.RAILWAY_ENVIRONMENT_ID !== '4689f2c4-e9b8-48f3-8abb-5875cd234f00') return;
+  const instructions = [
+    { sku: 'TPU-QD110', expected: [16, 0] },
+    { sku: 'BLACKSeries-TPUQD28', expected: [10.7, 1.87] }
+  ];
+  for (const instruction of instructions) {
+    const db = readDb();
+    const plan = filmCutPackPreview(db, instruction.sku);
+    if (!plan || plan.rollMeters !== 18 || plan.width !== 1.52) {
+      console.warn('Film pack conversion skipped: source specification changed', instruction.sku);
+      continue;
+    }
+    if ((db.filmCutPackBatches || []).some(batch => batch.sku === instruction.sku)) {
+      console.log('Film pack conversion already recorded', instruction.sku);
+      continue;
+    }
+    if (plan.rows.some((row, index) => Math.abs(row.rolls - instruction.expected[index]) > 0.01)) {
+      console.warn('Film pack conversion skipped: stock snapshot changed', JSON.stringify({ sku:instruction.sku, rows:plan.rows }));
+      continue;
+    }
+    const owner = db.users.find(user => user.role === 'owner' && user.active !== false);
+    if (!owner) continue;
+    const requested = plan.rows.map(row => row.maxRolls);
+    if (!requested.some(qty => qty > 0)) {
+      console.warn('Film pack conversion skipped: no eligible rolls', JSON.stringify({sku:instruction.sku, rows:plan.rows}));
+      continue;
+    }
+    const { batch } = postFilmCutPackBatch(db, plan, requested, `20261216-initial-${plan.model}`, owner);
+    console.log('Film pack conversion recorded', JSON.stringify({sku:batch.sku, packSku:batch.packSku, rows:batch.rows, backupFileName:batch.backupFileName}));
+  }
+}
+
 function inventoryAdjustmentPlan(db, payload = {}) {
   const rawRows = Array.isArray(payload.adjustments) ? payload.adjustments : [];
   const allowedBranches = new Set(customerBranches(db).map(branch => String(branch.id || '')));
@@ -5272,6 +5364,7 @@ function validateSalesOrder(db, order) {
     const product = db.products.find(product => product.sku === line.item);
     if (!product && !isCustomPrintedFilmSku(line.item)) return `找不到商品 ${line.item}，不能保存订单`;
     if (!Number.isFinite(line.qty) || line.qty <= 0) return `${line.item} 数量必须大于 0`;
+    if (product?.filmCutPack && !Number.isSafeInteger(line.qty)) return `${line.item} 按 3 米整包销售，数量必须为整数`;
     if (!Number.isFinite(line.unitPrice) || line.unitPrice < 0) return `${line.item} 单价不正确`;
     const minPrice = minimumSalePrice(product);
     if (minPrice > 0 && line.unitPrice < minPrice) {
@@ -10207,6 +10300,9 @@ async function api(req, res) {
       const fulfillment = String(body.fulfillment || '');
       if (!['delivery','pickup-las-vegas','pickup-los-angeles'].includes(fulfillment)) return send(res,400,{ error:'请选择发货、拉斯维加斯自提或洛杉矶自提。' });
       const rawRequested = (Array.isArray(body.items) ? body.items : []).slice(0,50);
+      if (rawRequested.some(line => portalCheckoutProductForSku(db,line.sku)?.filmCutPack && (!Number.isSafeInteger(Number(line.qty)) || Number(line.qty) <= 0))) {
+        return send(res,400,{error:'3 m packs must be ordered in whole pack quantities.'});
+      }
       const requested = rawRequested.map(line => {
         const enteredSku = String(line.sku || '').trim();
         const product = portalCheckoutProductForSku(db,enteredSku);
@@ -10386,6 +10482,9 @@ async function api(req, res) {
       const duplicate = requestId && (db.salesOrders || []).find(order => order.portalCustomerId === customer.id && order.portalRequestId === requestId);
       if (duplicate) return send(res, 200, portalCustomerSnapshot(db, customer));
       const requested = (Array.isArray(body.items) ? body.items : []).slice(0, 50);
+      if (requested.some(line => db.products.find(product => product.sku === String(line.sku || ''))?.filmCutPack && (!Number.isSafeInteger(Number(line.qty)) || Number(line.qty) <= 0))) {
+        return send(res,400,{error:'3 m packs must be ordered in whole pack quantities.'});
+      }
       const items = requested.map(line => {
         const product = db.products.find(row => row.sku === String(line.sku || ''));
         const price = product ? portalProductForCustomer(db, product, customer).price : null;
@@ -13709,58 +13808,8 @@ async function api(req, res) {
     }
 
     if (customerCheckoutRequestsInFlight.size) return send(res, 409, { error: '正在建立客户付款订单，请稍候重新预览。' });
-    const next = structuredClone(current);
-    const source = next.products.find(product => product.sku === sku);
-    const now = new Date().toISOString();
-    const movementDate = dateInTimezone(next.settings?.timezone || 'America/Los_Angeles', 0);
-    const batchId = id();
-    const costPerMeter = Number(source.cost || 0) / plan.rollMeters;
-    let pack = next.products.find(product => product.sku === plan.packSku);
-    if (!pack) {
-      pack = {
-        id: id(), sku: plan.packSku, model: plan.packSku, specification: `${plan.width}*3m`,
-        name: `${plan.model} · ${plan.model === 'QD110' ? 'Carbon Fiber' : plan.model === 'QD28' ? 'Gloss Crystal Black' : source.name} · 3 m pack`, category: source.category, unit: 'pack',
-        qty: 0, cost: 0, wholesale: FILM_CUT_PACK_PRICE, retail: FILM_CUT_PACK_PRICE, reorder: 0,
-        portalVisible: true, portalPurchasable: true, portalImageUrl: source.portalImageUrl || '',
-        portalDescription: 'Each pack contains one 3 m length. Multiple packs ship as separate 3 m lengths.',
-        filmCutPack: { model: plan.model, meters: FILM_CUT_PACK_METERS }
-      };
-      next.products.push(pack);
-    }
-    for (const tier of next.portalPriceTiers || []) (tier.prices ||= {})[pack.sku] = FILM_CUT_PACK_PRICE;
-    const totalPacks = requested.reduce((sum, qty) => sum + qty * plan.packsPerRoll, 0);
-    const oldQty = Number(pack.qty || 0);
-    pack.cost = Math.round((oldQty * Number(pack.cost || 0) + totalPacks * costPerMeter * FILM_CUT_PACK_METERS) / (oldQty + totalPacks) * 10000) / 10000;
-    const rows = plan.rows.flatMap((row, index) => {
-      const rolls = requested[index];
-      if (!rolls) return [];
-      const packs = rolls * plan.packsPerRoll;
-      const consumedRolls = packs * FILM_CUT_PACK_METERS / plan.rollMeters;
-      const common = { date: movementDate, branchId: row.branchId, filmCutPackBatchId: batchId,
-        createdAt: now, createdBy: user.name || user.email, createdByUserId: user.id, salesOrderId: '',
-        note: `${plan.model} 分切：${rolls} 卷 → ${packs} 包，每包 3 米` };
-      for (const movement of [
-        { ...common, id: id(), sku, type: 'out', qty: consumedRolls },
-        { ...common, id: id(), sku: pack.sku, type: 'in', qty: packs }
-      ]) {
-        next.movements.push(movement);
-        applyMovement(next, movement);
-      }
-      return [{ branchId: row.branchId, rolls, packs, remainingRolls: branchStockQty(next, sku, row.branchId), totalPacks: branchStockQty(next, pack.sku, row.branchId) }];
-    });
-    if (plan.model === 'QD110' || (plan.model === 'QD28' && FILM_CUT_BRANCHES.every(branchId => branchStockQty(next, sku, branchId) < 1))) {
-      source.portalPurchasable = false;
-    }
-    const backup = createInventoryAdjustmentBackup(current, requestId);
-    const batch = { id: batchId, requestId, payloadKey, sku, packSku: pack.sku, rows, backupFileName: backup.fileName, appliedAt: now };
-    (next.filmCutPackBatches ||= []).push(batch);
-    audit(next, user, 'cut-film-into-packs', {
-      collection: 'movements', recordId: batchId, recordLabel: pack.sku,
-      detail: `${plan.model} 分切入库 ${totalPacks} 包，每包 3 米`, after: batch
-    });
-    writeDb(next);
-    Object.assign(current, next);
-    notifyDataChanged('cut-film-into-packs', batchId);
+    const { batch, data: next } = postFilmCutPackBatch(current, plan, requested, requestId, user);
+    notifyDataChanged('cut-film-into-packs', batch.id);
     return send(res, 200, { batch, data: sanitizeDbForUser(next, user) });
   }
 
@@ -15717,6 +15766,7 @@ function validateMovement(db, movement) {
   if (!product) return '找不到这个 SKU，不能出入库';
   const qty = Number(movement.qty || 0);
   if (!Number.isFinite(qty) || qty <= 0) return '数量必须大于 0';
+  if (product.filmCutPack && !Number.isSafeInteger(qty)) return '3 米包的库存数量必须为整数';
   if (movement.type !== 'in' && movement.type !== 'out') return '请选择入库或出库';
   if (movement.type === 'out' && !movement.salesOrderId) return '出库必须关联零售/批发订单。没有订单不允许出货';
   if (movement.salesOrderId) {
@@ -16050,6 +16100,11 @@ try {
   applySolarBronzeLasVegasReceipt();
 } catch (error) {
   console.error('Solar Bronze inventory receipt could not be recorded:', error.message);
+}
+try {
+  applyDecemberFilmCutPackConversion();
+} catch (error) {
+  console.error('December film pack conversion failed:', error.message);
 }
 applySantaMonicaFieldSalesProspectImport();
 applyLosAngelesChineseServiceShopImport();
