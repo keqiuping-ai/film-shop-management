@@ -17,6 +17,16 @@
   const when = value => value && Number.isFinite(Date.parse(value)) ? clock.format(new Date(value)) : '—';
   const amount = cents => Number.isSafeInteger(cents) ? fmt.format(cents / 100) : '—';
   const stage = o => o.deferPhotos && o.paymentStatus === 'paid' && o.status !== 'canceled' ? 'awaiting_photos' : o.status;
+  function petPhotosComplete(o, files) {
+    const pets = files.filter(f => f.kind === 'pet');
+    if (o.petGroups === undefined)
+      return [1,2].includes(o.petCount) && pets.length >= o.petCount;
+    return o.flow === 'pay_first' && [1,2,3,4].includes(o.petCount) &&
+      Array.isArray(o.petGroups) && o.petGroups.length === o.petCount && pets.length <= 5 &&
+      o.petGroups.every((pet, i) => pet?.name && Number.isInteger(pet.photoCount) && pet.photoCount > 0 &&
+        pets.filter(f => f.petIndex === i + 1 && f.petName === pet.name).length === pet.photoCount) &&
+      o.petGroups.reduce((n, pet) => n + pet.photoCount, 0) === pets.length;
+  }
   const pretty = (choices, code) => Object.hasOwn(choices, code) ? choices[code] : '待核对';
   const pathFor = id => {
     if (!/^[A-Za-z0-9_-]{1,120}$/.test(String(id || ''))) throw Error('订单或文件编号无效。');
@@ -290,7 +300,9 @@
       const grid = node('div', 'qp-gallery');
       if (!files.length) grid.append(node('p','qp-muted','暂无图片'));
       for (const f of files) {
-        const label = f.kind === 'pet' ? '宠物照' : f.kind === 'vehicle' ? '车门照' : f.id === o.latestProofId ? '最新样稿' : '历史样稿';
+        const petNumber = f.kind === 'pet' && [1,2,3,4].includes(f.petIndex) ? f.petIndex : '';
+        const label = petNumber ? '宠物 ' + petNumber + ' · ' + f.petName :
+          f.kind === 'pet' ? '宠物照' : f.kind === 'vehicle' ? '车门照' : f.id === o.latestProofId ? '最新样稿' : '历史样稿';
         const tile = node('div','qp-file');
         const show = button('查看原图', () => display(false));
         const save = button('下载', () => display(true));
@@ -316,7 +328,7 @@
             if (!download) zoom(url,label);
             else {
               const a = node('a'); a.href = url;
-              a.download = o.id + '-' + f.kind + '-' + f.id + '.' + (f.contentType?.split('/')[1] === 'png' ? 'png' : f.contentType === 'image/webp' ? 'webp' : 'jpg');
+              a.download = o.id + '-' + f.kind + petNumber + '-' + f.id + '.' + (f.contentType?.split('/')[1] === 'png' ? 'png' : f.contentType === 'image/webp' ? 'webp' : 'jpg');
               document.body.append(a); a.click(); a.remove();
             }
           } catch (error) {
@@ -336,7 +348,7 @@
       const proofCurrent = Boolean(o.latestProofId && o.approvedProofId === o.latestProofId &&
         files.some(f => f.kind === 'proof' && f.id === o.latestProofId));
       const complete = !o.deferPhotos && o.vehicleYear && o.vehicleMake && o.vehicleModel &&
-        [1,2].includes(o.petCount) && Object.hasOwn(covers,o.coverage) && files.filter(f => f.kind === 'pet').length >= (o.petCount || 1)
+        petPhotosComplete(o, files) && Object.hasOwn(covers,o.coverage)
         && files.filter(f => f.kind === 'vehicle').length >= (o.coverage === 'both' ? 2 : 1);
       const refunded = ['partially_refunded','refunded'].includes(o.paymentStatus) || o.refundedCents > 0;
       const locked = !paid || refunded || !complete || ['canceled','completed'].includes(o.status);
