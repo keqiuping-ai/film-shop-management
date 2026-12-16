@@ -9,6 +9,7 @@
   };
   const payments = { unpaid: '未付款', paid: '已付款', refunded: '已退款', partially_refunded: '部分退款', pending:'支付确认中' };
   const covers = { driver: '驾驶侧前门', passenger: '副驾侧前门', both: '左右前门 · 2 张' };
+  const placement = o => o.doorLayout === 'mirrored_pair' ? '左右前门对称套装 · 共 2 张' : pretty(covers,o.coverage);
   const styles = { portrait: 'Santa Pet Portraits', retro: 'Christmas Pet Portraits', pop: 'Christmas Record Design', tribute: 'Baseball Pet Design' };
   const v1Styles = { portrait: 'Santa Pet Portraits', retro: 'Antler Pet Portraits', pop: 'Winter Pet Portraits', tribute: 'Classic Pet Portraits' };
   const fmt = new Intl.NumberFormat('en-US', { style:'currency', currency:'USD' });
@@ -181,7 +182,7 @@
         item.setAttribute('aria-pressed', String(o.id === selected));
         const name = node('strong', null, o.petName || o.name || (o.flow==='pay_first' ? '待结账 · '+pretty(styles,o.template) : '未命名'));
         const price = node('strong', null, o.subtotal == null ? '询价' : amount(o.subtotal));
-        const who = node('span','qp-muted',[o.name, pretty(covers,o.coverage)].filter(Boolean).join(' · '));
+        const who = node('span','qp-muted',[o.name, placement(o)].filter(Boolean).join(' · '));
         const meta = node('small', 'qp-muted', '#' + o.id.slice(0,8) + ' · ' + when(o.createdAt));
         item.append(group(name,price), who, group(...badges(o)), meta);
         rows.append(item);
@@ -350,9 +351,12 @@
         o.latestProofId ? '等待客户确认最新样稿。更换样稿后，客户须重新确认。' :
         '核对原图和车型，再上传供客户确认的样稿。';
       detail.append(node('div','qp-guidance',guidance));
+      if (o.doorLayout === 'mirrored_pair') {
+        detail.append(node('div','qp-guidance','双门套装 · 左右前门各 1 张。同一组宠物图案左右对称，名字和文字两侧均须正向。按左右车门照片分别确认尺寸及把手位置。请将两侧排在同一张样稿上供客户确认。'));
+      }
       const order = panel('设计与配送');
       order.append(fields([
-        ['款式',o.mode==='custom'?'特殊定制':pretty(o.productVersion==='door-duo-v1'?v1Styles:styles,o.template)], ['门别',pretty(covers,o.coverage)],
+        ['款式',o.mode==='custom'?'特殊定制':pretty(o.productVersion==='door-duo-v1'?v1Styles:styles,o.template)], ['门别',placement(o)],
         ['宠物数',o.petCount], ['表面与配色',[o.finish==='gloss'?'亮面':o.finish==='matte'?'哑面':o.finish,o.color].filter(Boolean).join(' · ')],
         ['车型',[o.vehicleYear,o.vehicleMake,o.vehicleModel,o.vehicleTrim,o.vehicleColor].filter(Boolean).join(' ') || '待补车型'],
         ['尺寸',[o.size==='extended'&&'加大',o.size==='standard'&&'标准',o.width && '宽 '+o.width+' 英寸', o.height && '高 '+o.height+' 英寸', o.needMeasureHelp&&'需协助测量'].filter(Boolean).join(' · ') || '按车型确认'],
@@ -372,7 +376,7 @@
       gallery(o,photos);
       if (!locked && ['photos_under_review','designing','awaiting_approval','approved'].includes(o.status)) {
         const file = node('input'); file.type = 'file'; file.accept='image/jpeg,image/png,image/webp';
-        file.setAttribute('aria-label','选择样稿');
+        file.setAttribute('aria-label',o.doorLayout === 'mirrored_pair' ? '选择含左右两侧的样稿' : '选择样稿');
         file.onchange = () => { dirty = !!file.files?.length; };
         const upload = button(o.latestProofId ? '更换样稿' : '上传样稿', () => {
           const selectedFile = file.files?.[0];
