@@ -1,13 +1,50 @@
 'use strict';
 const assert=require('node:assert/strict'),http=require('node:http');
 let db={customerConversations:[{id:'alice',customer:'Alice',branchId:'A',conversationMessages:[{channel:'sms',text:'PRIVATE SMS'}]},{id:'bob',customer:'Bob',branchId:'B',conversationMessages:[]}],prospects:[]};
-const retail=require('../lib/retail')({readDb:()=>structuredClone(db),writeDb:x=>db=structuredClone(x),send:(res,n,data)=>{res.writeHead(n,{'Content-Type':'application/json'});res.end(JSON.stringify(data))},currentUser:req=>req.headers.authorization==='Bearer test-owner'?{name:'Test owner',role:'owner'}:req.headers.authorization==='Bearer test-branch'?{name:'Branch A',role:'branch'}:null,canAccess:()=>true,canAccessCollectionBranch:(d,u,c,b)=>u.role==='owner'||b==='A',publicBaseUrl:req=>'http://'+req.headers.host,notify:()=>{}});
+const checkoutRequests = [];
+let liveDepositsEnabled = true;
+let stripeSessionOverrides = {};
+async function stripeFormRequest(path, fields, options) {
+ checkoutRequests.push({ path, fields, options });
+ return {
+  url: 'https://checkout.stripe.com/c/pay/cs_live_mock', livemode: true, status: 'open',
+  currency: 'usd', amount_total: fields['line_items[0][price_data][unit_amount]'],
+  expires_at: Math.floor(Date.now()/1000)+86400, ...stripeSessionOverrides,
+ };
+}
+const retail=require('../lib/retail')({readDb:()=>structuredClone(db),writeDb:x=>db=structuredClone(x),send:(res,n,data)=>{res.writeHead(n,{'Content-Type':'application/json'});res.end(JSON.stringify(data))},currentUser:req=>req.headers.authorization==='Bearer test-owner'?{name:'Test owner',role:'owner'}:req.headers.authorization==='Bearer test-branch'?{name:'Branch A',role:'branch'}:null,canAccess:()=>true,canAccessCollectionBranch:(d,u,c,b)=>u.role==='owner'||b==='A',publicBaseUrl:req=>'http://'+req.headers.host,notify:()=>{},stripeFormRequest,liveDepositsEnabled:()=>liveDepositsEnabled});
 const server=http.createServer((req,res)=>retail.handle(req,res,new URL(req.url,'http://local')).catch(e=>{res.writeHead(500);res.end(JSON.stringify({error:e.message}))}));
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
 const call=async(route,body,headers={})=>{const r=await fetch(base+'/api/retail/'+route,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]}};
 const staff={Authorization:'Bearer test-owner'},scope={collection:'customerConversations',customerId:'alice'};
 assert.equal((await call('staff/link',scope)).status,401);
 assert.equal((await call('staff/link',{...scope,customerId:'bob'},{Authorization:'Bearer test-branch'})).status,404);
+const deposit = { ...scope, amount:'237.45', name:'Alice', description:'Printed TPU film', requestKey:'deposit-test-aaaaaa' };
+assert.equal((await call('staff/deposit-link',deposit)).status,401);
+assert.equal((await call('staff/deposit-link',{...deposit,customerId:'bob'},{Authorization:'Bearer test-branch'})).status,404);
+for (const invalid of [{amount:'0'},{amount:'237.459'},{amount:237.45},{name:'',description:''}]) {
+ assert.equal((await call('staff/deposit-link',{...deposit,...invalid},staff)).status,400);
+}
+assert.equal(checkoutRequests.length,0);
+const beforeDeposit = structuredClone(db);
+const depositLink = await call('staff/deposit-link',deposit,staff);
+assert.equal(depositLink.status,200);
+assert.equal(depositLink.data.amountCents,23745);
+assert.equal(depositLink.data.url,'https://checkout.stripe.com/c/pay/cs_live_mock');
+assert(Date.parse(depositLink.data.expiresAt)>Date.now());
+const { path, fields, options } = checkoutRequests[0];
+assert.equal(path,'checkout/sessions');
+assert.equal(fields['line_items[0][price_data][currency]'],'usd');
+assert.equal(fields['line_items[0][price_data][product_data][name]'],'Deposit · Printed TPU film');
+assert.equal(fields['line_items[0][price_data][product_data][description]'],'For Alice');
+assert.equal(fields['payment_intent_data[metadata][flow]'],'retail_custom_deposit');
+assert.equal((await call('staff/deposit-link',deposit,staff)).status,200);
+assert.equal(checkoutRequests[1].options.idempotencyKey,options.idempotencyKey);
+assert.deepEqual(db,beforeDeposit);
+stripeSessionOverrides = { amount_total:1 };
+assert.equal((await call('staff/deposit-link',deposit,staff)).status,502);
+liveDepositsEnabled = false;
+assert.equal((await call('staff/deposit-link',deposit,staff)).status,503);
 const linked=await call('staff/link',scope,staff);assert.equal(linked.status,200);const token=linked.data.url.split('/').pop();assert(!JSON.stringify(db).includes(token));
 assert.equal((await call('redeem',{token:'invalid'})).status,403);
 const redeemed=await call('redeem',{token});assert.equal(redeemed.status,200);const alice={Cookie:redeemed.cookie};assert(!JSON.stringify(await call('session',undefined,alice)).includes('PRIVATE SMS'));

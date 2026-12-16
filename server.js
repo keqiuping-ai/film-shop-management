@@ -9467,7 +9467,12 @@ function confirmCustomerCheckout(db, session, eventRecord) {
   return { ok:true, duplicate:false, order };
 }
 
-const retailService = require('./lib/retail')({readDb,writeDb,send,currentUser,canAccess,canAccessCollectionBranch,publicBaseUrl:customerCheckoutBaseUrl,notify:notifyDataChanged});
+const retailService = require('./lib/retail')({
+  readDb, writeDb, send, currentUser, canAccess, canAccessCollectionBranch,
+  publicBaseUrl: customerCheckoutBaseUrl, notify: notifyDataChanged, stripeFormRequest,
+  liveDepositsEnabled: () => /^(?:sk|rk)_live_/.test(String(process.env.STRIPE_SECRET_KEY || '').trim())
+    && process.env.STRIPE_CUSTOMER_ORDER_LIVE_ENABLED === 'true'
+});
 
 const phoneAssistant = createPhoneAssistant({
   realtimeConfig: () => { const db = readDb(); return { apiKey:openAiCustomerReplyKey(db), ...twilioConfig(), model:process.env.OPENAI_PHONE_REALTIME_MODEL || 'gpt-realtime' }; },
@@ -9596,11 +9601,13 @@ async function api(req, res) {
     if (!verifyStripeWebhook(rawBody, req.headers['stripe-signature'], webhookSecret)) return send(res, 400, { error:'Invalid Stripe signature.' });
     let event;
     try { event = JSON.parse(rawBody); } catch { return send(res, 400, { error:'Invalid Stripe event.' }); }
+    const session = event.data?.object || {};
+    // These standalone deposits are reconciled in Stripe, outside the customer-order ledger.
+    if (session.metadata?.flow === 'retail_custom_deposit') return send(res, 200, { received:true });
     if ((db.customerCheckoutEvents || []).some(row => row.id === event.id)) return send(res, 200, { received:true, duplicate:true });
     const eventRecord = { id:String(event.id || id()), type:String(event.type || ''), livemode:Boolean(event.livemode), createdAt:new Date().toISOString(), processed:false };
     db.customerCheckoutEvents.push(eventRecord);
     db.customerCheckoutEvents = db.customerCheckoutEvents.slice(-2000);
-    const session = event.data?.object || {};
     if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
       const result = confirmCustomerCheckout(db, session, eventRecord);
       eventRecord.processed = result.ok;
