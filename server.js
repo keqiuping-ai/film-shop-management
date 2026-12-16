@@ -12,6 +12,9 @@ const websiteMessages = require('./lib/website-messages')({
 });
 const { createPhoneAssistant } = require('./lib/phone-assistant');
 const customerIdentity = require('./lib/customer-identity');
+const petLeadSms = require('./lib/pet-orders/lead-sms');
+const petLeadSettings = petLeadSms.config();
+let petLeadWorker;
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -6199,7 +6202,7 @@ async function resolveMetaPageAccessToken(config, businessId) {
   if (proof) params.set('appsecret_proof', proof);
   const endpoint = `${config.graphBaseUrl}/${encodeURIComponent(config.graphVersion)}/${encodeURIComponent(pageId)}?${params.toString()}`;
   try {
-    const response = await fetch(endpoint);
+    const response = await fetch(endpoint, { signal: AbortSignal.timeout(7000), redirect: 'error' });
     const body = await response.json().catch(() => ({}));
     const resolvedToken = String(body?.access_token || '').trim();
     if (response.ok && resolvedToken) {
@@ -6382,7 +6385,8 @@ function pickMetaField(fields, patterns) {
 function metaLeadToCustomerConversation(lead, webhookChange = {}) {
   const fields = metaFieldMap(lead?.field_data);
   const customer = pickMetaField(fields, [/^full name$/, /^name$/, /姓名|客户/]);
-  const phone = pickMetaField(fields, [/phone/, /手机号|电话/]);
+  const phone = pickMetaField(fields, [/^(?:mobile )?phone(?: number)?$/, /^手机号$|^电话$/])
+    || pickMetaField(fields, [/phone/, /手机号|电话/]);
   const email = pickMetaField(fields, [/email/, /邮箱/]);
   const city = pickMetaField(fields, [/city/, /城市|地区/]);
   const vehicle = pickMetaField(fields, [/vehicle/, /car/, /车型|车辆/]);
@@ -6433,7 +6437,9 @@ function metaLeadToCustomerConversation(lead, webhookChange = {}) {
   };
 }
 
-async function fetchMetaLeadDetail(leadId, pageAccessToken, graphVersion) {
+async function fetchMetaLeadDetail(leadId, config, consentPage = '') {
+  const token = consentPage ? await resolveMetaPageAccessToken(config, consentPage) : config.pageAccessToken;
+  const params = metaGraphAccessParams(config, token);
   const fields = [
     'id',
     'created_time',
@@ -6444,12 +6450,14 @@ async function fetchMetaLeadDetail(leadId, pageAccessToken, graphVersion) {
     'campaign_id',
     'campaign_name',
     'form_id',
-    'field_data'
+    'field_data',
+    ...(consentPage ? ['custom_disclaimer_responses'] : [])
   ].join(',');
-  const endpoint = `https://graph.facebook.com/${encodeURIComponent(graphVersion)}/${encodeURIComponent(leadId)}?fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(pageAccessToken)}`;
-  const response = await fetch(endpoint);
+  params.set('fields', fields);
+  const endpoint = `${config.graphBaseUrl}/${encodeURIComponent(config.graphVersion)}/${encodeURIComponent(leadId)}?${params}`;
+  const response = await fetch(endpoint, { signal: AbortSignal.timeout(8000), redirect: 'error' });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body?.error?.message || `Meta lead fetch failed ${response.status}`);
+  if (!response.ok || String(body?.id || '') !== leadId) throw new Error(`Meta lead fetch failed ${response.status}`);
   return body;
 }
 
@@ -6883,13 +6891,13 @@ async function sendMetaMessengerImage(db, item, imageUrl) {
   return { messageId: String(body.message_id || ''), status: 'sent' };
 }
 
-async function processMetaLeadPayload(db, payload, config) {
+async function processMetaLeadPayload(db, payload, config, followups) {
   const changes = [];
   for (const entry of Array.isArray(payload.entry) ? payload.entry : []) {
     for (const change of Array.isArray(entry.changes) ? entry.changes : []) {
       if (String(change?.field || '') !== 'leadgen') continue;
       const value = change.value || {};
-      if (value.leadgen_id) changes.push({ ...value, time: entry.time, page_id: value.page_id || entry.id });
+      if (value.leadgen_id) changes.push({ ...value, time: entry.time, page_id: value.page_id || entry.id, entryPage: entry.id });
     }
   }
   if (!changes.length) return { imported: 0, updated: 0, skipped: 0, duplicateCount: 0, detected: 0 };
@@ -6897,8 +6905,12 @@ async function processMetaLeadPayload(db, payload, config) {
     throw new Error('META_PAGE_ACCESS_TOKEN is not configured');
   }
   const items = [];
+  const trusted = petLeadWorker && config.appSecret && payload.object === 'page';
   for (const change of changes.slice(0, 50)) {
-    const lead = await fetchMetaLeadDetail(String(change.leadgen_id), config.pageAccessToken, config.graphVersion);
+    const targeted = trusted && change.entryPage === petLeadSettings.page &&
+      change.page_id === petLeadSettings.page && change.form_id === petLeadSettings.form;
+    const lead = await fetchMetaLeadDetail(String(change.leadgen_id), config, targeted ? petLeadSettings.page : '');
+    if (targeted) followups.push({ lead, change, index: items.length });
     items.push(metaLeadToCustomerConversation(lead, change));
   }
   const user = {
@@ -6917,6 +6929,10 @@ async function processMetaLeadPayload(db, payload, config) {
     sourceDevice: 'meta-lead-ads-webhook',
     items
   });
+  for (const followup of followups) {
+    const record = result.items[followup.index];
+    if (record && ['new', 'updated'].includes(record.status)) followup.record = record.id;
+  }
   return { ...result, detected: changes.length };
 }
 
@@ -6948,10 +6964,15 @@ async function handleMetaWebhook(req, res, db, url) {
   }
   try {
     const messaging = await processMetaMessagingPayload(db, payload, config);
-    const leadgen = await processMetaLeadPayload(db, payload, config);
+    const followups = [];
+    const leadgen = await processMetaLeadPayload(db, payload, config, followups);
     const changed = messaging.imported || messaging.updated || leadgen.imported || leadgen.updated;
     if (changed) {
       writeDb(db);
+      for (const followup of followups) {
+        try { petLeadWorker.enqueue(followup); }
+        catch { console.warn('Pet lead SMS queue unavailable. Check manually.'); }
+      }
       notifyDataChanged('receive-meta-webhook', {
         messaging: { imported: messaging.imported, updated: messaging.updated, skipped: messaging.skipped, platform: messaging.platform },
         leadgen: { imported: leadgen.imported, updated: leadgen.updated, skipped: leadgen.skipped, duplicateCount: leadgen.duplicateCount }
@@ -7000,6 +7021,13 @@ function twilioConfig() {
     webhookBaseUrl: String(process.env.TWILIO_WEBHOOK_BASE_URL || '').trim().replace(/\/$/, ''),
     apiBaseUrl: String(process.env.TWILIO_API_BASE_URL || 'https://api.twilio.com').trim().replace(/\/$/, '')
   };
+}
+
+// Allow an independently registered service without changing staff or other QUAD texts.
+function petLeadTwilioConfig() {
+  const current = twilioConfig();
+  const service = String(process.env.PET_LEAD_SMS_SERVICE_SID || '').trim();
+  return service ? { ...current, messagingServiceSid: service } : current;
 }
 
 function twilioConfigured() {
@@ -7683,9 +7711,10 @@ function startTwilioReconciliationWorker() {
 }
 
 async function sendTwilioSms({ to, body, mediaUrl, mediaUrls, statusCallback, purpose }) {
-  const config = twilioConfig();
+  const config = purpose === 'pet-lead' ? petLeadTwilioConfig() : twilioConfig();
   if (!twilioConfigured()) throw new Error('Twilio 尚未配置，请先设置 Railway 环境变量');
   if (purpose !== 'recruiting' && recruiting.hasCandidatePhone(readDb(), to)) throw new Error('此号码有应聘者档案，请在招聘与面试中心核实并联系');
+  if (petLeadWorker && purpose !== 'pet-lead') petLeadWorker.beforeOtherSend(to, body);
   // MMS is more reliable when Twilio receives the exact MMS-capable sender.
   // Plain SMS keeps using the Messaging Service for its existing routing and
   // compliance configuration.
@@ -15808,6 +15837,29 @@ function startDailyBackupWorker() {
   setInterval(run, 6 * 60 * 60 * 1000);
 }
 
+function startPetLeadSms() {
+  const { page, enabled } = petLeadSettings;
+  if (!enabled && process.env.PET_LEAD_SMS_AUDIT !== 'true') return;
+  const config = metaMessengerConfig(readDb());
+  if (!config.appSecret || !config.verifyToken || !config.pageAccessToken || !/^\d{5,30}$/.test(page || '')) {
+    console.warn('Pet lead SMS inactive: missing signed Meta integration or Page ID.');
+    return;
+  }
+  if (process.env.PET_LEAD_SMS_AUDIT === 'true') {
+    const { checkPage } = require('./lib/pet-orders/lead-readiness');
+    checkPage({ config, pageId:page, resolveMetaPageAccessToken, metaGraphAccessParams })
+      .then(summary => console.log('Pet lead readiness', JSON.stringify({ enabled, ...summary })))
+      .catch(() => console.warn('Pet lead readiness unavailable.'));
+  }
+  if (!enabled) return;
+  try {
+    petLeadWorker = petLeadSms.createLeadSms({
+      dataDir: DATA_DIR, readDb, writeDb, settings: petLeadSettings, notify: notifyDataChanged,
+      twilioConfig: petLeadTwilioConfig, sendSms: sendTwilioSms, appendSms: appendSmsMessage, candidatePhone: recruiting.hasCandidatePhone
+    });
+  } catch { console.warn('Pet lead SMS inactive: queue unavailable.'); }
+}
+
 function startMetaPageSubscriptionWorker() {
   const pageIds = configuredMetaPageIds();
   if (!pageIds.length) {
@@ -15952,6 +16004,7 @@ const mainHttpServer = http.createServer((req, res) => {
   startDailyBackupWorker();
   startScheduleReminderWorker();
   startMetaPageSubscriptionWorker();
+  startPetLeadSms();
   startTwilioReconciliationWorker();
   startCustomerAiAutoReplyWorker();
   startCustomerNurtureWorker();
