@@ -60,7 +60,9 @@
     return dl;
   }
   function flag(value, kind='') { return node('span', 'qp-flag ' + kind, value); }
+  const unpaidDemo = o => o.paymentStatus === 'unpaid' && o.utm_campaign === 'qa_only' && o.utm_content === 'demo_meta_duo02';
   function badges(order) {
+    if (unpaidDemo(order)) return [flag('演示 · 未付款','qp-amber'),flag('无需跟进')];
     return [
       flag(pretty(payments, order.paymentStatus), order.paymentStatus === 'paid' ? 'qp-green' : 'qp-amber'),
       flag(pretty(statuses, stage(order)))
@@ -92,6 +94,9 @@
       ['days=3',t('近 3 天','Last 3 days')],['days=7',t('近 7 天','Last 7 days')]
     ]);
     const source = picker(t('广告来源','Ad source'),Object.entries(labels));
+    // Keep optional demo data out of the comparison and the required live rows.
+    const demoLabel = t('演示 · Meta B（不计入投放）','Demo · Meta B (excluded from ad results)');
+    const demoOption = new Option(demoLabel,'demo');
     const root = node('section','qp-funnel');
     const body = node('div');
     const summary = node('span','qp-muted');
@@ -102,43 +107,52 @@
     const muted = text => node('p','qp-muted',text);
     const counts = ['responses','loads','views','configure','select','checkout','redirect','errors',
       'orders','sessions','paid','waiting','refunded','cancels','netCents','dropView','dropConfigure','dropCheckout','active'];
+    const validRow = row => row && counts.every(k => Number.isSafeInteger(row[k]) && row[k] >= 0);
     let data, sequence = 0;
     function render() {
       if (!data) return;
       const {rows, since, from, to, asOf} = data;
       const day = date.format(new Date(since));
       const available = day <= to;
-      const active = rows.find(r => r.ad === source.value);
+      const demo = source.value === 'demo';
+      const active = rows.find(r => r?.ad === source.value);
       const n = count => count.toLocaleString(en ? 'en-US' : 'zh-CN');
       const measured = count => available ? n(count) : '—';
       const interval = from === to ? to : from + ' – ' + to;
       summary.textContent = interval + t(' · 洛杉矶时间 · 更新至 ',' · Los Angeles · Updated ') + local.format(new Date(asOf));
+      if (demo && !validRow(active)) {
+        body.replaceChildren(node('p','qp-guidance qp-amber',t('所选日期没有可用的演示数据，请切换日期或来源。','Demo data unavailable. Choose another date or source.')));
+        return;
+      }
       const grid = node('div','qp-stage-grid');
-      const visits = panel(t('访问步骤 · 仅统计同意的访问','Visit steps · Opted-in visits'));
+      const visits = panel(demo ? t('演示访问步骤','Demo visit steps') : t('访问步骤 · 仅统计同意的访问','Visit steps · Opted-in visits'));
       const stages = node('div','qp-stages');
       stages.append(node('span','qp-muted',t('步骤','Stage')),node('span','qp-muted',t('到达次数','Reached')),node('span','qp-muted',t('停在这步','Last step')));
-      for (const [label,key,drop] of [
+      const steps = [
         [t('打开商品页','Viewed product'),'views','dropView'],
         [t('打开选款框','Opened options'),'configure','dropConfigure'],
         [t('点击结账','Clicked checkout'),'checkout','dropCheckout'],
         [t('发起 Stripe 跳转','Started redirect'),'redirect',null]
-      ]) {
+      ];
+      if (demo) steps.splice(2,0,[t('手选款式或门别','Selected style or door'),'select',null]);
+      for (const [label,key,drop] of steps) {
         const stage = node('div');
         const track = node('progress');
         track.max = Math.max(1,active.views);
         track.value = active[key];
         track.setAttribute('aria-hidden','true');
-        stage.append(node('span',null,label),track);
+        stage.append(node(key === 'select' ? 'b' : 'span',null,label),track);
         stages.append(stage,node('strong',null,measured(active[key])),
           node('span',drop && active[drop] && available ? 'qp-loss' : '',drop ? measured(active[drop]) : '—'));
       }
-      visits.append(stages,group(
-        flag(t('手选款式或门别 ','Selected options ') + measured(active.select)),
+      const flags = group(
         flag(t('结账报错 ','Checkout errors ') + measured(active.errors),active.errors && available ? 'qp-amber' : ''),
         flag(t('仍在观察 ','Still open ') + measured(active.active))
-      ),muted(t('每次访问在每步只计一次。30 分钟没有新操作才标记为停留，无法判断具体离开原因。可沿用默认选项。发起跳转不代表 Stripe 页面已打开。',
+      );
+      if (!demo) flags.prepend(flag(t('手选款式或门别 ','Selected options ') + measured(active.select)));
+      visits.append(stages,flags,muted(t('每次访问在每步只计一次。30 分钟没有新操作才标记为停留，无法判断具体离开原因。可沿用默认选项。发起跳转不代表 Stripe 页面已打开。',
         'Each visit counts once per step. Last step is estimated after 30 minutes of inactivity. Visitors may use defaults. Starting a redirect does not confirm Stripe loaded or explain why a visit ended.')));
-      const orders = panel(t('订单与收款 · 按下单日','Orders by date created'));
+      const orders = panel(demo ? t('演示订单与收款','Demo orders and payments') : t('订单与收款 · 按下单日','Orders by date created'));
       for (const [label,key] of [
         [t('创建订单','Orders created'),'orders'],[t('已生成 Stripe 结账链接','Stripe links created'),'sessions'],
         [t('有链接，仍未付款','Link issued, unpaid'),'waiting'],[t('从 Stripe 取消并返回','Returned after canceling on Stripe'),'cancels'],
@@ -150,7 +164,7 @@
         if (key === 'paid' || key === 'netCents') item.classList.add('qp-green');
         orders.append(item);
       }
-      orders.append(muted(t('订单包含未同意统计的客户。取消返回和待付款可重叠，不能据此判断扣款失败或客户在 Stripe 的哪一栏停下。',
+      if (!demo) orders.append(muted(t('订单包含未同意统计的客户。取消返回和待付款可重叠，不能据此判断扣款失败或客户在 Stripe 的哪一栏停下。',
         'Orders include visitors who declined analytics. Cancellations can overlap unpaid orders. Neither shows a card decline or the last Stripe field.')));
       grid.append(visits,orders);
       const top = group(node('strong',null,t('商品页响应 ','Page responses ') + measured(active.responses)),
@@ -159,6 +173,11 @@
           'Loads count successful settings requests after startup. Both counts include reloads, filter known bots where possible and may miss privacy-protected traffic.')));
       top.classList.add('qp-response');
       if (day >= from) top.append(node('span',null,t('网页统计始于 ','Website measurement started ') + local.format(new Date(since))));
+      if (demo) {
+        const notice = node('p','qp-guidance qp-amber',demoLabel + t(' · 演示使用正式 Stripe 结账页，请勿付款。',' · This uses live Stripe Checkout. Do not pay.'));
+        body.replaceChildren(notice,top,grid);
+        return;
+      }
       const comparison = panel(t('各来源对比','Compare sources'));
       const table = node('table','qp-source-table');
       const columns = [
@@ -169,7 +188,7 @@
       for (const [label] of columns) { const th=node('th',null,label); th.scope='col'; head.append(th); }
       const tbody = table.createTBody();
       for (const ad of Object.keys(labels)) {
-        const row = rows.find(r => r.ad === ad);
+        const row = rows.find(r => r?.ad === ad);
         const tr = tbody.insertRow();
         if (row === active) tr.className = 'qp-current-source';
         const name = node('th',null,labels[ad]); name.scope='row'; tr.append(name);
@@ -190,9 +209,9 @@
       try {
         const result = await api('/funnel?' + period.value);
         if (seq !== sequence || !authorized()) return;
-        if (!Array.isArray(result.rows) || !Object.keys(labels).every(ad => result.rows.some(r =>
-          r.ad === ad && counts.every(k => Number.isSafeInteger(r[k]) && r[k] >= 0))) ||
+        if (!Array.isArray(result.rows) || !Object.keys(labels).every(ad => validRow(result.rows.find(r => r?.ad === ad))) ||
           ![result.asOf,result.since,result.from,result.to].every(d => Number.isFinite(Date.parse(d)))) throw Error();
+        if (!demoOption.parentNode && validRow(result.rows.find(r => r?.ad === 'demo'))) source.add(demoOption);
         data = result;
         render();
       } catch {
@@ -506,6 +525,7 @@
       const refunded = ['partially_refunded','refunded'].includes(o.paymentStatus) || o.refundedCents > 0;
       const locked = !paid || refunded || !complete || ['canceled','completed'].includes(o.status);
       const guidance = refunded ? '退款处理中或已退款，暂停生产及发货，请核对 Stripe 记录。' :
+        unpaidDemo(o) ? '演示订单，无需联系客户、生产或发货。请勿在正式 Stripe 结账页付款。' :
         o.status === 'canceled' ? '订单已取消，取消状态不能代替退款记录。' :
         !paid ? '尚未核实付款，不能生产或发货。' :
         o.shippingReview ? '已收款，州名或邮编需人工复核。核实前暂停生产和发货。' :

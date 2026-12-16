@@ -87,3 +87,37 @@ test('Pacific sales days span 23 hours in spring and 25 hours in fall',t=>{
     assert.equal(f.report(1,0).rows[0].paid,1);
   }
 });
+test('The marked ad walkthrough reports only observed events and cannot inflate campaign or site totals',t=>{
+  const {f,sql,clock}=setup(t);
+  const demo=path+'&qa=funnel';
+  assert.deepEqual(get(demo),{ad:'demo',kind:'responses'});
+  assert.equal(get(demo+'&order=x'),undefined);
+  assert.equal(get(demo+'&qa=funnel'),undefined);
+  assert.equal(get(demo.replace('meta_duo02','meta_duo01')),undefined);
+  assert.equal(get(demo,{dnt:'1'}),undefined);
+  f.served(get(demo));
+  f.served(get('/pets/api/config',{'x-pet-entry':'demo'}));
+  const visit=randomUUID();
+  const send=step=>f.event({visit,step,ad:'demo'});
+  send('redirect'); send('select');
+  const getDemo=()=>f.report(1,0).rows.find(r=>r.ad==='demo');
+  let row=getDemo();
+  assert.deepEqual([row.responses,row.loads,row.views,row.configure,row.select,row.checkout,row.redirect],[1,1,0,0,1,0,1]);
+  send('view'); send('configure'); send('checkout'); send('select'); send('checkout');
+  sql.prepare("INSERT INTO orders VALUES(?,?,?,'unpaid',NULL,'cs_live_example')").run(
+    'demo',new Date(clock()).toISOString(),JSON.stringify({flow:'pay_first',...tags,utm_campaign:'qa_only',utm_content:'demo_meta_duo02'}));
+  row=getDemo();
+  assert.deepEqual([row.views,row.configure,row.select,row.checkout,row.redirect,row.orders,row.sessions,row.waiting,row.paid],[1,1,1,1,1,1,1,1,0]);
+  for (const r of f.report(1,0).rows.filter(r=>r.ad!=='demo'))
+    for (const k of Object.keys(r).filter(k=>k!=='ad')) assert.equal(r[k],0);
+});
+test('Previously recorded visits retain their aggregate counts on upgrade',t=>{
+  const sql=new DatabaseSync(':memory:');
+  t.after(()=>sql.close());
+  sql.exec(`CREATE TABLE orders(id TEXT PRIMARY KEY,created_at TEXT,data TEXT,payment_status TEXT,payment_total INTEGER,checkout_session_id TEXT);
+    CREATE TABLE pet_shop_visit(digest BLOB PRIMARY KEY,ad TEXT,day TEXT,last_ms INTEGER,stage INTEGER,selected INTEGER,has_error INTEGER) WITHOUT ROWID;
+    INSERT INTO pet_shop_visit VALUES(randomblob(32),'other','2026-12-16',100,3,1,0);`);
+  const f=openFunnel(sql,()=>Date.parse('2026-12-16T21:00:00Z'));
+  const row=f.report(1,0).rows[0];
+  assert.deepEqual([row.views,row.configure,row.select,row.checkout,row.redirect],[1,1,1,1,0]);
+});
