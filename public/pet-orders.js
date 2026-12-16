@@ -155,7 +155,7 @@
     header.classList.add('qp-head');
     const search = node('form','qp-search');
     const term = node('input');
-    term.type = 'search'; term.placeholder = '订单号 / 姓名 / 邮箱'; term.maxLength = 120; term.autocomplete = 'off';
+    term.type = 'search'; term.placeholder = '订单号 / 姓名 / 电话 / 邮箱'; term.maxLength = 120; term.autocomplete = 'off';
     term.setAttribute('aria-label', '查询订单');
     const filter = node('select');
     filter.setAttribute('aria-label','按状态筛选');
@@ -361,7 +361,7 @@
         ['宠物数',o.petCount], ['表面与配色',[o.finish==='gloss'?'亮面':o.finish==='matte'?'哑面':o.finish,o.color].filter(Boolean).join(' · ')],
         ['车型',[o.vehicleYear,o.vehicleMake,o.vehicleModel,o.vehicleTrim,o.vehicleColor].filter(Boolean).join(' ') || '待补车型'],
         ['尺寸',[o.size==='extended'&&'加大',o.size==='standard'&&'标准',o.width && '宽 '+o.width+' 英寸', o.height && '高 '+o.height+' 英寸', o.needMeasureHelp&&'需协助测量'].filter(Boolean).join(' · ') || '按车型确认'],
-        ['客户备注',o.notes,true],['收件人',o.name],['联系电话',o.phone],['联系邮箱',o.email],
+        ['客户备注',o.notes,true],['收件人',o.name],['联系电话',o.phone || (paid && !refunded && o.flow === 'pay_first' && o.email ? '未收到号码，请用订单邮箱联系' : '')],['联系邮箱',o.email],
         ['收货地址',[o.address1,o.address2,o.city,o.state,o.zip].filter(Boolean).join(', '),true],
         ['渠道 / 广告',[o.utm_source,o.utm_medium,o.utm_campaign,o.utm_content].filter(Boolean).join(' / '),true]
       ]));
