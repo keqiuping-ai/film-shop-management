@@ -26,7 +26,7 @@ assert(customer.includes("title:'PAYMENT CONFIRMED'"), 'confirmed payment copy m
 assert(customer.includes("title:'PAYMENT RECEIVED · CONFIRMING'"), 'delayed webhook confirmation must be explicit');
 
 assert(html.includes('/customer.css?v=47-architectural-catalog'));
-assert(html.includes('/customer.js?v=34-dealer-architectural-price'));
+assert(html.includes('/customer.js?v=35-cut-packs'));
 assert(html.includes('/customer-ordering.js?v=76-cut-packs'));
 assert(html.includes('/customer-i18n.js?v=46-custom-color-browse'));
 assert(sw.includes('quad-global-management-20261119'));
