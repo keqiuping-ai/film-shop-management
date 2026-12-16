@@ -1655,6 +1655,9 @@ body.modal-lock .prospect-workspace { pointer-events: none; }
 .modal-header-actions { display: flex; align-items: center; gap: 10px; }
 .modal-header-actions [hidden] { display: none !important; }
 .dialog .body { padding: 18px; }
+#modal > .dialog:has(.existing-customer-picker) { display: flex; flex-direction: column; overflow: hidden; }
+#modal > .dialog:has(.existing-customer-picker) > .body { min-height: 0; overflow-y: auto; }
+#modal > .dialog:has(.existing-customer-picker) > :is(header, footer) { flex-shrink: 0; }
 .employee-account-save-status { margin:0 0 14px; padding:11px 13px; border:1px solid #9ec7cf; border-radius:8px; background:#eef8fa; color:#155d69; font-weight:700; }
 .employee-account-save-status.saving { border-color:#9ec7cf; background:#eef8fa; color:#155d69; }
 .employee-account-save-status.success { border-color:#9acdad; background:#edf8f0; color:#176638; }

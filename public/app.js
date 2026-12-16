@@ -11414,7 +11414,7 @@ function openProspect(id, collection = 'prospects') {
       customerInput.required = true;
       customerInput.setAttribute('aria-required', 'true');
     }
-    renderExistingCustomerSearch('');
+    customerInput?.focus({ preventScroll: true });
   }
   const jobAction = document.getElementById('modalHeaderAction');
   const existingJob = collection === 'prospects' && id
@@ -11495,7 +11495,7 @@ function existingCustomerPickerHtml() {
       <div><strong>${lang === 'zh' ? '查找现有客户' : 'Find an existing customer'}</strong><small>${lang === 'zh' ? '按姓名、电话或车型搜索；选择后会自动带入客户资料和历史记录。' : 'Search by name, phone, or vehicle. Selecting a customer fills their profile and history.'}</small></div>
       <button class="btn" type="button" onclick="clearExistingCustomerSelection()">${lang === 'zh' ? '按新客户录入' : 'Enter as new'}</button>
     </div>
-    <div class="existing-customer-search-wrap">
+    <div class="existing-customer-search-wrap" onfocusout="if (!this.contains(event.relatedTarget)) this.querySelector('#existingCustomerSearchResults').classList.remove('open')">
       <input id="existingCustomerSearch" type="search" autocomplete="off" placeholder="${lang === 'zh' ? '输入姓名、电话或车型…' : 'Name, phone, or vehicle…'}" oninput="renderExistingCustomerSearch(this.value)" onfocus="renderExistingCustomerSearch(this.value)" onkeydown="handleExistingCustomerSearchKey(event)">
       <div id="existingCustomerSearchResults" class="existing-customer-search-results"></div>
     </div>
@@ -11510,7 +11510,7 @@ function renderExistingCustomerSearch(query = '') {
   const rows = existingCustomerLookupEntries().filter(row => !keyword || normalizeCustomerLookupText([
     row.customer, row.phone, row.vehicle, row.item.need, row.item.service, row.item.note
   ].join(' ')).includes(keyword)).slice(0, 12);
-  results.innerHTML = rows.length ? rows.map((row, index) => `<button type="button" class="existing-customer-result${index === 0 ? ' active' : ''}" data-customer-key="${escapeHtml(row.key)}" onmousedown="event.preventDefault();selectExistingCustomerForProspect(this.dataset.customerKey)">
+  results.innerHTML = rows.length ? rows.map((row, index) => `<button type="button" class="existing-customer-result${index === 0 ? ' active' : ''}" data-customer-key="${escapeHtml(row.key)}" onmousedown="event.preventDefault()" onclick="selectExistingCustomerForProspect(this.dataset.customerKey)">
     <span><strong>${escapeHtml(row.customer)}</strong><small>${escapeHtml([row.phone, row.vehicle].filter(Boolean).join(' · ') || (lang === 'zh' ? '暂无电话和车型' : 'No phone or vehicle'))}</small></span>
     <em>${lang === 'zh' ? `${row.historyCount} 条资料 · ${row.messageCount} 条消息` : `${row.historyCount} records · ${row.messageCount} messages`}</em>
   </button>`).join('') : `<div class="existing-customer-empty">${lang === 'zh' ? '没有找到现有客户，可继续手动新增。' : 'No existing customer found. Continue entering a new customer.'}</div>`;
@@ -11521,7 +11521,7 @@ function handleExistingCustomerSearchKey(event) {
   if (event.key === 'Escape') return document.getElementById('existingCustomerSearchResults')?.classList.remove('open');
   if (event.key !== 'Enter') return;
   event.preventDefault();
-  document.querySelector('#existingCustomerSearchResults .existing-customer-result.active')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  document.querySelector('#existingCustomerSearchResults.open .existing-customer-result.active')?.click();
 }
 
 function setProspectFormField(id, value) {
@@ -11559,7 +11559,8 @@ function clearExistingCustomerSelection() {
   if (selection) selection.textContent = lang === 'zh' ? '已切换为手动新增客户；客户姓名为必填。' : 'Switched to a new customer. Customer name is required.';
   const conversation = document.getElementById('prospectDialogConversation');
   if (conversation) conversation.innerHTML = prospectConversationPreview({ conversationMessages: [] });
-  renderExistingCustomerSearch('');
+  document.getElementById('existingCustomerSearchResults')?.classList.remove('open');
+  document.getElementById('customer')?.focus();
 }
 
 function openLead(id) {
