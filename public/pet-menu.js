@@ -2,14 +2,14 @@
 (() => {
   'use strict';
   if (window.QuadPetMenu) return;
-  const version = '4';
+  const version = '5';
   let scriptReady, styleReady;
   function identity() {
     const ctx = window.getQuadCallContext?.();
     const u = ctx?.user;
     if (!u?.id || !(u.role === 'owner' || u.permissions?.petOrdersManage === true || ctx.state?.permissions?.petOrdersManage === true)) return null;
     const token = localStorage.getItem('filmShopCloud.token');
-    return token ? { userId: String(u.id), token } : null;
+    return token ? { userId: String(u.id), token, owner:u.role === 'owner' } : null;
   }
   function asset(kind) {
     return new Promise((resolve, reject) => {

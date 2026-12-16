@@ -57,6 +57,7 @@
     ];
   }
   const errorLabels = {
+    link_unavailable: '此订单暂时不能找回链接，请核对订单、付款状态和原始下单时间。',
     proof_locked: '当前状态不能上传样稿，请刷新核对。', approval_required: '请先确认收款且最新版样稿已获客户批准。',
     tracking_required: '请填写承运商和单号。', invalid_photo: '请上传 JPG、PNG 或 WebP 样稿，每张不超过 10 MB。',
     missing_photos: '等待客户补齐照片和车型。', order_changed: '订单已变更，请刷新后再操作。',
@@ -360,10 +361,40 @@
         ['宠物数',o.petCount], ['表面与配色',[o.finish==='gloss'?'亮面':o.finish==='matte'?'哑面':o.finish,o.color].filter(Boolean).join(' · ')],
         ['车型',[o.vehicleYear,o.vehicleMake,o.vehicleModel,o.vehicleTrim,o.vehicleColor].filter(Boolean).join(' ') || '待补车型'],
         ['尺寸',[o.size==='extended'&&'加大',o.size==='standard'&&'标准',o.width && '宽 '+o.width+' 英寸', o.height && '高 '+o.height+' 英寸', o.needMeasureHelp&&'需协助测量'].filter(Boolean).join(' · ') || '按车型确认'],
-        ['客户备注',o.notes,true],['收件人',[o.name,o.phone].filter(Boolean).join(' · ')],['联系邮箱',o.email],
+        ['客户备注',o.notes,true],['收件人',o.name],['联系电话',o.phone],['联系邮箱',o.email],
         ['收货地址',[o.address1,o.address2,o.city,o.state,o.zip].filter(Boolean).join(', '),true],
         ['渠道 / 广告',[o.utm_source,o.utm_medium,o.utm_campaign,o.utm_content].filter(Boolean).join(' / '),true]
       ]));
+      if (paid && !refunded && o.flow === 'pay_first' && o.email && !['completed','canceled'].includes(o.status)) {
+        if (o.deferPhotos || o.status === 'awaiting_approval') {
+          detail.append(node('p','qp-muted','人工跟进 · ' + (o.deferPhotos ? '提醒客户上传照片和车辆资料' : '请客户查看并确认最新样稿') + '。仅联系订单中已核实的邮箱或电话。'));
+        }
+        if (initial.owner) {
+          const copyLink = button('复制客户专属链接',async () => {
+            if (!authorized() || !identity()?.owner || selected !== o.id || busy) return;
+            if (!window.confirm('请先核实客户身份。链接可查看照片和确认样稿，只能发给此订单的原付款邮箱 ' + o.email + '。确认复制？')) return;
+            const expected = revision;
+            copyLink.disabled = true;
+            try {
+              const result = await api('/' + pathFor(o.id) + '/customer-link',{method:'POST'});
+              if (expected !== revision || selected !== o.id || !identity()?.owner) return;
+              const link = new URL(result.link);
+              if (result.id !== o.id || link.protocol !== 'https:' || link.username || link.password ||
+                  link.pathname !== '/pets/' || link.search || !link.hash.startsWith('#order=' + o.id + '&token=') ||
+                  !/&token=[a-f0-9]{64}$/.test(link.hash)) throw Error('链接内容异常，未复制。');
+              try {
+                await navigator.clipboard.writeText(link.href);
+                note('已复制专属链接，未发送。请只发给订单原付款邮箱。');
+              } catch {
+                if (expected === revision && selected === o.id && authorized())
+                  window.prompt('请手动复制专属链接，只发给订单原付款邮箱。',link.href);
+              }
+            } catch (error) { if (expected === revision && authorized()) note(error.message,true); }
+            finally { copyLink.disabled = false; }
+          });
+          detail.append(group(copyLink,node('span','qp-muted','仅老板可复制。请勿代客户批准样稿。')));
+        }
+      }
       const money = panel('支付与对账 · USD');
       money.append(fields([
         ['商品小计',o.subtotal == null ? '待报价' : amount(o.subtotal)], ['运费',amount(o.shippingCents)],

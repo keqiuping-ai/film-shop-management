@@ -9524,7 +9524,7 @@ async function respondPet(req, res, event = null) {
       if (!person || !canAccess(person, 'petOrdersManage')) {
         return send(res, person ? 403 : 401, { error: { code: 'admin_required', message: 'Access denied.' } });
       }
-      staffAccess = true;
+      staffAccess = person.role === 'owner' ? 'owner' : true;
     }
     const service = getPetOrderService();
     const result = event ? await service.webhook(event) : await service.handle(req, staffAccess);
