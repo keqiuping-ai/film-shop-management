@@ -179,7 +179,7 @@
         const item = button('', () => select(o.id, true), 'qp-item');
         item.dataset.order = o.id;
         item.setAttribute('aria-pressed', String(o.id === selected));
-        const name = node('strong', null, o.petName || o.name || '未命名');
+        const name = node('strong', null, o.petName || o.name || (o.flow==='pay_first' ? '待结账 · '+pretty(styles,o.template) : '未命名'));
         const price = node('strong', null, o.subtotal == null ? '询价' : amount(o.subtotal));
         const who = node('span','qp-muted',[o.name, pretty(covers,o.coverage)].filter(Boolean).join(' · '));
         const meta = node('small', 'qp-muted', '#' + o.id.slice(0,8) + ' · ' + when(o.createdAt));
@@ -206,6 +206,7 @@
         records = data.orders;
         config = data.config || {};
         indicators.replaceChildren(
+          flag(config.payFirst ? '先付款后补图' : '设计询价'),
           flag(config.acceptingOrders ? '接单开放' : '接单关闭'),
           flag(!config.paymentsEnabled ? '收款关闭' : config.live ? '正式收款' : '测试收款', config.paymentsEnabled && config.live ? 'qp-green' : 'qp-amber'),
           flag(config.emailEnabled ? '邮件已启用' : config.mailReady ? '邮件待启用' : '邮件待授权'),
@@ -340,6 +341,7 @@
       const guidance = refunded ? '退款处理中或已退款，暂停生产及发货，请核对 Stripe 记录。' :
         o.status === 'canceled' ? '订单已取消，取消状态不能代替退款记录。' :
         !paid ? '尚未核实付款，不能生产或发货。' :
+        o.shippingReview ? '已收款，州名或邮编需人工复核。核实前暂停生产和发货。' :
         !complete ? '等待客户补齐照片及车型，暂不出稿。' :
         o.status === 'completed' ? '订单已完成。' :
         o.status === 'shipped' ? '已发货。确认签收后可完成订单。' :
@@ -399,7 +401,7 @@
       if (o.trackingNumber || o.trackingCarrier) delivery.append(fields([['承运商',o.trackingCarrier],['运单号',o.trackingNumber]]));
       if (o.status === 'inquiry_received' && o.paymentStatus==='unpaid') delivery.append(button('取消询价',()=>patch('canceled')));
       else if (!locked && o.status==='photos_under_review') delivery.append(button('开始设计',()=>patch('designing')));
-      else if (!locked && proofCurrent && o.status==='approved') delivery.append(button('确认开始制作',()=>patch('in_production'),'qp-primary'));
+      else if (!locked && !o.shippingReview && proofCurrent && o.status==='approved') delivery.append(button('确认开始制作',()=>patch('in_production'),'qp-primary'));
       else if (!locked && proofCurrent && o.status==='in_production') {
         const a = node('label',null,'承运商'), b = node('label',null,'运单号');
         carrier.maxLength = 80; tracking.maxLength = 120;
