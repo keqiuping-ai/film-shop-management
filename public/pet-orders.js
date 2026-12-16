@@ -208,7 +208,8 @@
         indicators.replaceChildren(
           flag(config.acceptingOrders ? '接单开放' : '接单关闭'),
           flag(!config.paymentsEnabled ? '收款关闭' : config.live ? '正式收款' : '测试收款', config.paymentsEnabled && config.live ? 'qp-green' : 'qp-amber'),
-          flag(config.emailEnabled ? '邮件已配置' : '邮件未启用')
+          flag(config.emailEnabled ? '邮件已启用' : config.mailReady ? '邮件待启用' : '邮件待授权'),
+          flag(config.storageMode === 'cloud' ? '私有云 · ' + (config.storageLimit/1e9) + ' GB' : '本机存储')
         );
         savedTerm = query; savedFilter = currentFilter;
         offset = start; history = stack;
@@ -410,6 +411,13 @@
         delivery.append(button('确认订单完成',()=>patch('completed')));
       else delivery.append(node('p','qp-muted',guidance));
       detail.append(photos,delivery,order,money);
+      if (o.notifications?.length) {
+        const mail = panel('订单邮件');
+        const kinds = {confirmation:'支付确认',photos:'补图提醒',proof:'样稿确认',shipped:'发货通知'};
+        const labels = {queued:'待发送',leased:'准备中',sending:'发送中',retry:'稍后重试',accepted:'发信服务已接收',skipped:'已跳过',failed:'发送失败',review:'结果不明，请核实后再处理'};
+        mail.append(fields(o.notifications.map(n=>[kinds[n.kind]||n.kind, (labels[n.state]||n.state)+' · '+when(n.updatedAt)])));
+        detail.append(mail);
+      }
     }
     load(0,[]);
   }

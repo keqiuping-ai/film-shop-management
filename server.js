@@ -8605,9 +8605,9 @@ async function sendReminderEmail(to, subject, text) {
 let websiteGmailTransport = null;
 let websiteGmailTransportKey = '';
 
-async function sendWebsiteCustomerEmail(to, subject, text) {
+async function sendWebsiteCustomerEmail(to, subject, text, pet = false) {
   const gmailUser = String(process.env.GMAIL_SMTP_USER || '').trim().toLowerCase();
-  const gmailAppPassword = String(process.env.GMAIL_SMTP_APP_PASSWORD || '').replace(/\s+/g, '');
+  const gmailAppPassword = String((pet === true && process.env.PET_GMAIL_APP_PASSWORD) || process.env.GMAIL_SMTP_APP_PASSWORD || '').replace(/\s+/g, '');
   if (gmailUser && gmailAppPassword) {
     const transportKey = `${gmailUser}:${gmailAppPassword}`;
     if (!websiteGmailTransport || websiteGmailTransportKey !== transportKey) {
@@ -8633,10 +8633,13 @@ async function sendWebsiteCustomerEmail(to, subject, text) {
       return {
         ok: false,
         configured: true,
+        ...(pet === true ? { retryable: error.responseCode >= 500 || error.code === 'EAUTH' ? false :
+          (error.responseCode >= 400 && error.responseCode < 500) || ['EDNS','ECONNECTION'].includes(error.code) ? true : undefined } : {}),
         error: `Gmail 发送失败：${error.message || '请检查应用专用密码'}`
       };
     }
   }
+  if (pet === true) return {ok:false,configured:false};
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.CUSTOMER_SERVICE_FROM_EMAIL || process.env.RESEND_FROM_EMAIL || process.env.REMINDER_FROM_EMAIL;
   const replyTo = process.env.CUSTOMER_SERVICE_REPLY_TO_EMAIL || process.env.RESEND_REPLY_TO_EMAIL || '';
@@ -9507,9 +9510,10 @@ const voiceAgentReady = (async () => {
 voiceAgentReady.catch(()=>console.warn('QUAD Voice Agent unavailable; check dedicated storage configuration.'));
 
 // Load the private pet ledger only on its own routes, independently of wholesale orders.
-let petOrderService;
+let petOrderService, petShopAssets;
 function getPetOrderService() {
-  petOrderService ||= require('./lib/pet-orders/service')({ dataDir: DATA_DIR, stripeFormRequest, stripeGetRequest });
+  petOrderService ||= require('./lib/pet-orders/service')({ dataDir: DATA_DIR, stripeFormRequest, stripeGetRequest,
+    sendEmail: (to, subject, text) => sendWebsiteCustomerEmail(to,subject,text,true) });
   return petOrderService;
 }
 async function respondPet(req, res, event = null) {
@@ -15892,7 +15896,15 @@ const mainHttpServer = http.createServer((req, res) => {
   // handful of endpoints passed req explicitly, leaving large snapshots
   // uncompressed and making slow connections look like an application freeze.
   res._quadRequest = req;
-  if (req.url === '/gelianghao' || req.url.startsWith('/gelianghao?')) {
+  if (req.url.startsWith('/pets/api/')) {
+    respondPet(req,res).catch(() => { if (!res.headersSent) send(res,503,{error:'Store unavailable'}); else res.end(); });
+  } else if (req.url === '/pets' || req.url.startsWith('/pets?') || req.url.startsWith('/pets/')) {
+    if (process.env.PET_STOREFRONT_ENABLED !== 'true') return send(res,404,{error:'Not found'});
+    Promise.resolve().then(() => {
+      petShopAssets ||= require('./lib/pet-orders/shop-assets').createShopAssets(process.env);
+      return petShopAssets.handle(req,res);
+    }).catch(() => { if (!res.headersSent) send(res,503,{error:'Store unavailable'}); else res.end(); });
+  } else if (req.url === '/gelianghao' || req.url.startsWith('/gelianghao?')) {
     res.writeHead(302, { Location: '/gelianghao/' }); res.end();
   } else if (req.url.startsWith('/gelianghao/')) {
     Promise.resolve().then(() => getPrivateChat().handle(req, res)).catch(() => send(res, 503, { error: '哥俩好暂时不可用，请检查 Node.js 版本与存储权限' }));
@@ -15908,6 +15920,9 @@ const mainHttpServer = http.createServer((req, res) => {
   if (config.publicUrl) console.log(`Public URL: ${config.publicUrl}`);
   console.log(`Listen host: ${HOST}, port: ${PORT}`);
   console.log('Default login: admin@filmshop.local / admin123');
+  if (process.env.PET_EMAIL_ENABLED === 'true' && process.env.PET_ORDERS_MODE === 'live') {
+    try { getPetOrderService(); } catch { console.warn('Pet mail queue unavailable.'); }
+  }
   startDailyBackupWorker();
   startScheduleReminderWorker();
   startMetaPageSubscriptionWorker();
