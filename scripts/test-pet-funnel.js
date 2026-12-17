@@ -121,3 +121,71 @@ test('Previously recorded visits retain their aggregate counts on upgrade',t=>{
   const row=f.report(1,0).rows[0];
   assert.deepEqual([row.views,row.configure,row.select,row.checkout,row.redirect],[1,1,1,1,0]);
 });
+test('Free preview links keep their own ad cohort, observed steps and retry semantics',t=>{
+  const {f,advance}=setup(t);
+  const a='meta_duo01_tryon', b='meta_duo02_tryon';
+  for (const ad of [a,b]) {
+    const href='/pets/?tryon=1&'+new URLSearchParams({...tags,utm_content:ad});
+    assert.deepEqual(get(href),{ad,kind:'responses'});
+    assert.deepEqual(get('/pets/api/config',{'x-pet-entry':ad}),{ad,kind:'loads'});
+    assert.equal(get(href+'&qa=1'),undefined);
+    assert.equal(get(href+'&utm_content=meta_duo01').ad,'other');
+    assert.equal(get(href.replace('source=meta','source=tiktok')).ad,'other');
+    f.served(get(href));
+  }
+  const visit=randomUUID();
+  const event={ad:a,visit,step:'preview_open'};
+  assert.equal(validEvent({...event,filename:'photo.jpg'}),false);
+  assert.equal(validEvent({...event,previewed:true}),false);
+  assert.equal(validEvent({...event,step:'preview_paid'}),false);
+  for (const step of ['view','preview_open','preview_open','preview_ready','preview_ready','checkout'])
+    assert.equal(f.event({...event,step}),true);
+  f.event({...event,ad:b,visit:randomUUID()});
+  f.event({...event,ad:b,visit:randomUUID(),step:'preview_ready'});
+  f.event({...event,ad:'demo',visit:randomUUID(),step:'preview_ready'});
+  advance(30*60000);
+  const {rows}=f.report(1,0);
+  const outcome=name=>{
+    const r=rows.find(row=>row.ad===name);
+    return [r.previewOpen,r.previewReady,r.checkout,r.previewOrders,r.previewPaid];
+  };
+  assert.deepEqual(outcome(a),[1,1,1,0,0]);
+  assert.deepEqual(outcome(b),[1,1,0,0,0]);
+  assert.deepEqual(outcome(ad),[0,0,0,0,0]);
+  assert.deepEqual(outcome('all'),[2,2,1,0,0]);
+  assert.equal(rows.find(r=>r.ad===b).dropConfigure,2);
+  assert(!JSON.stringify(rows).includes(visit));
+});
+test('A preview order is a subset of orders, not a payment event or an anonymous visit',t=>{
+  const {f,sql,clock}=setup(t);
+  const insert=sql.prepare('INSERT INTO orders VALUES(?,?,?,?,?,?)');
+  const a='meta_duo01_tryon', b='meta_duo02_tryon';
+  function add(id, status, previewed, session='cs_live_example', refund=0, extra={}) {
+    const data={flow:'pay_first',...tags,utm_content:a,previewed,_payment:{refundedCents:refund},...extra};
+    insert.run(id,new Date(clock()).toISOString(),JSON.stringify(data),status,21995,session);
+  }
+  add('preview draft','unpaid',true,null);
+  add('awaiting payment','unpaid',true);
+  add('paid','paid',true);
+  add('partial','partially_refunded',true,undefined,1000);
+  add('full return','refunded',true,undefined,21995);
+  add('direct','paid');
+  add('wrong type','unpaid',1);
+  add('wrong text','unpaid','true');
+  add('second ad','paid',true,undefined,0,{utm_content:b});
+  add('test','paid',true,'cs_test_example');
+  add('qa','paid',true,undefined,0,{utm_campaign:'qa_only'});
+  add('demo','paid',true,undefined,0,{utm_campaign:'qa_only',utm_content:'demo_meta_duo02'});
+  const expected=f.report(1,0);
+  sql.exec('PRAGMA query_only = ON');
+  const report=require('../lib/pet-orders/funnel').readReport(sql,1,0,clock);
+  assert.deepEqual(report,expected);
+  const outcome=name=>{
+    const r=report.rows.find(row=>row.ad===name);
+    return [r.previewOrders,r.previewSessions,r.previewPaid,r.previewNetCents,r.previewReady,r.paid,r.netCents];
+  };
+  assert.deepEqual(outcome(a),[5,4,2,42990,0,3,64985]);
+  assert.deepEqual(outcome(b),[1,1,1,21995,0,1,21995]);
+  assert.deepEqual(outcome('all'),[6,5,3,64985,0,4,86980]);
+  assert.deepEqual(outcome(ad),[0,0,0,0,0,0,0]);
+});

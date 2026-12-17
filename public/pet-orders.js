@@ -79,6 +79,8 @@
       all:t('全部来源','All sources'),
       meta_duo01:t('Meta A · 车门特写','Meta A · Close-up'),
       meta_duo02:t('Meta B · 双门同屏','Meta B · Both doors'),
+      meta_duo01_tryon:t('Meta A · 免费预览','Meta A · Free preview'),
+      meta_duo02_tryon:t('Meta B · 免费预览','Meta B · Free preview'),
       tt_duo01:t('TikTok A · 车门特写','TikTok A · Close-up'),
       tt_duo02:t('TikTok B · 双门同屏','TikTok B · Both doors'),
       other:t('其他或未知来源','Other or unknown')
@@ -106,7 +108,8 @@
     root.append(toolbar,body);
     const muted = text => node('p','qp-muted',text);
     const counts = ['responses','loads','views','configure','select','checkout','redirect','errors',
-      'orders','sessions','paid','waiting','refunded','cancels','netCents','dropView','dropConfigure','dropCheckout','active'];
+      'orders','sessions','paid','waiting','refunded','cancels','netCents','dropView','dropConfigure','dropCheckout','active',
+      'previewOpen','previewReady','previewOrders','previewSessions','previewPaid','previewNetCents'];
     const validRow = row => row && counts.every(k => Number.isSafeInteger(row[k]) && row[k] >= 0);
     let data, sequence = 0;
     function render() {
@@ -130,7 +133,7 @@
       stages.append(node('span','qp-muted',t('步骤','Stage')),node('span','qp-muted',t('到达次数','Reached')),node('span','qp-muted',t('停在这步','Last step')));
       const steps = [
         [t('打开商品页','Viewed product'),'views','dropView'],
-        [t('打开选款框','Opened options'),'configure','dropConfigure'],
+        [t('进入选款或预览','Opened options or preview'),'configure','dropConfigure'],
         [t('点击结账','Clicked checkout'),'checkout','dropCheckout'],
         [t('发起 Stripe 跳转','Started redirect'),'redirect',null]
       ];
@@ -178,28 +181,38 @@
         body.replaceChildren(notice,top,grid);
         return;
       }
-      const comparison = panel(t('各来源对比','Compare sources'));
-      const table = node('table','qp-source-table');
-      const columns = [
-        [t('来源','Source'),'ad'],[t('响应','Served'),'responses'],[t('运行','Loads'),'loads'],[t('访问','Visits'),'views'],
-        [t('选款框','Options'),'configure'],[t('点结账','Checkout'),'checkout'],[t('实付单','Paid'),'paid']
-      ];
-      const head = table.createTHead().insertRow();
-      for (const [label] of columns) { const th=node('th',null,label); th.scope='col'; head.append(th); }
-      const tbody = table.createTBody();
-      for (const ad of Object.keys(labels)) {
-        const row = rows.find(r => r?.ad === ad);
-        const tr = tbody.insertRow();
-        if (row === active) tr.className = 'qp-current-source';
-        const name = node('th',null,labels[ad]); name.scope='row'; tr.append(name);
-        for (const [label,key] of columns.slice(1)) {
-          const cell = tr.insertCell();
-          cell.dataset.label = label;
-          cell.textContent = key === 'paid' ? n(row[key]) : measured(row[key]);
+      function comparison(label, columns) {
+        const card = panel(label);
+        const table = node('table','qp-source-table');
+        const head = table.createTHead().insertRow();
+        for (const [title] of columns) { const th=node('th',null,title); th.scope='col'; head.append(th); }
+        const tbody = table.createTBody();
+        for (const ad of Object.keys(labels)) {
+          const row = rows.find(r => r?.ad === ad);
+          const tr = tbody.insertRow();
+          if (row === active) tr.className = 'qp-current-source';
+          const name = node('th',null,labels[ad]); name.scope='row'; tr.append(name);
+          for (const [title,key,format=measured] of columns.slice(1)) {
+            const cell = tr.insertCell();
+            cell.dataset.label = title;
+            cell.textContent = format(row[key]);
+          }
         }
+        card.append(table);
+        return card;
       }
-      comparison.append(table);
-      body.replaceChildren(top,grid,comparison);
+      const previews = comparison(t('免费预览与后续订单','Free previews and subsequent orders'),[
+        [t('来源','Source'),'ad'],[t('打开预览','Opened'),'previewOpen'],[t('生成预览','Rendered'),'previewReady'],
+        [t('预览后下单','Orders'),'previewOrders',n],[t('生成结账链接','Stripe links'),'previewSessions',n],
+        [t('预览后实付','Paid'),'previewPaid',n],[t('退款后实收','Net USD'),'previewNetCents',amount]
+      ]);
+      previews.append(muted(t('打开和生成分别按同意统计的访问去重。后四列仅计带有已预览标记的订单，按下单日统计，已包含在总订单中。实付不含全额退款单。不同访问不会关联到同一人。',
+        'Opens and renders count distinct opted-in visits per step. The last four columns cover orders marked as previewed, by order date. They are included in order totals. Paid excludes full refunds. Visits are not linked across sessions.')));
+      const sources = comparison(t('各来源对比','Compare sources'),[
+        [t('来源','Source'),'ad'],[t('响应','Served'),'responses'],[t('运行','Loads'),'loads'],[t('访问','Visits'),'views'],
+        [t('选款或预览','Options'),'configure'],[t('点结账','Checkout'),'checkout'],[t('实付单','Paid'),'paid',n]
+      ]);
+      body.replaceChildren(top,previews,grid,sources);
     }
     async function load() {
       const seq = ++sequence;
