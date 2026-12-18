@@ -16177,6 +16177,8 @@ const mainHttpServer = http.createServer((req, res) => {
     try { getPetOrderService(); } catch { console.warn('Pet mail queue unavailable.'); }
   }
   startDailyBackupWorker();
+  try { require('./lib/pet-orders/report-snapshot').startSnapshots(); }
+  catch { console.warn('Pet report scheduler unavailable.'); }
   startScheduleReminderWorker();
   startMetaPageSubscriptionWorker();
   startPetLeadSms();
