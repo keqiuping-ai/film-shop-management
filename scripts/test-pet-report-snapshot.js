@@ -42,6 +42,11 @@ test('Pacific dates, dashboard parity, no identities, demos, test orders or writ
   const [today,yesterday] = report.daily;
   for (const {rows} of report.daily)
     assert.equal(rows.filter(r=>r.ad==='meta_duo03_tryon').length,1);
+  for (const {rows} of report.daily)
+    assert.equal(rows.filter(r=>r.ad==='meta_duo04_tryon').length,1);
+  const missingD = structuredClone(report);
+  missingD.daily[0].rows=missingD.daily[0].rows.filter(r=>r.ad!=='meta_duo04_tryon');
+  assert.throws(()=>project(missingD,now));
   const missingC = structuredClone(report);
   missingC.daily[0].rows=missingC.daily[0].rows.filter(r=>r.ad!=='meta_duo03_tryon');
   assert.throws(()=>project(missingC,now));

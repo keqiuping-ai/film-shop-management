@@ -91,16 +91,16 @@ test('Tagged free channels require exact tuples, stay distinct from paid ads and
   assert.equal(find(ad).paid,1);
   assert.deepEqual([find('all').paid,find('all').previewPaid,find('all').netCents],[3*channels.length+1,channels.length,34685*channels.length+11895]);
 });
-test('Paid Meta preview C is separate from earlier ads and both organic Reel links',t=>{
+for (const ad of ['meta_duo03_tryon','meta_duo04_tryon']) {
+test(ad+' is separate from the other ad, earlier ads and both organic Reel links',t=>{
   const {f,sql,clock}=setup(t);
-  const ad='meta_duo03_tryon';
   const data={...tags,utm_content:ad};
   const url='/pets/?tryon=1&'+new URLSearchParams(data);
   assert.deepEqual(get(url+'&fbclid=discard'),{ad,kind:'responses'});
   assert.equal(get(url,{dnt:'1'}),undefined);
   assert.equal(get(url+'&utm_content='+ad).ad,'other');
   for (const mismatch of [{utm_medium:'organic_social'},{utm_campaign:'pets_us_free'},
-    {utm_source:'tiktok'},{utm_content:'org_fbc'},{utm_content:'org_igc'},{utm_content:'meta_duo04_tryon'}])
+    {utm_source:'tiktok'},{utm_content:'org_fbc'},{utm_content:'org_igc'},{utm_content:'meta_duo05_tryon'}])
     assert.equal(get('/pets/?'+new URLSearchParams({...data,...mismatch})).ad,'other');
   f.served(get(url));
   f.served(get('/pets/api/config',{'x-pet-entry':ad}));
@@ -118,6 +118,7 @@ test('Paid Meta preview C is separate from earlier ads and both organic Reel lin
     assert.equal(row.netCents,11895*expected);
   }
 });
+}
 test('No identity fields or client-supplied money. Visits deduplicate and only age out after 30 minutes',t=>{
   const {f,sql,advance,clock}=setup(t);
   const visit=randomUUID(), data={visit,ad,step:'view'};
