@@ -1,0 +1,13 @@
+{
+  "index.html": {
+    "size": 16119,
+    "hash": "460bb2d92f14cf88e397517923b708efc5ac1ebfdee0f1d92fcdb5bf5c3a0d41",
+    "type": "text/html; charset=utf-8",
+    "scriptHash": "zovZ8xP+FvB+bNQ8ID0hA+1XYzhl1uhhj6vTdq9nwlU="
+  },
+  "pickup.jpg": {
+    "size": 534732,
+    "hash": "0167be2067021181ef10fd8a1a049915f1bbd497f3cc95df02f9b9569dfcef96",
+    "type": "image/jpeg"
+  }
+}

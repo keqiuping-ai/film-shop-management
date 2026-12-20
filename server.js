@@ -16131,6 +16131,7 @@ if (fs.existsSync(path.join(DATA_DIR, 'gelianghao', 'chat.sqlite'))) {
   try { getPrivateChat(); } catch { console.warn('Private chat cleanup unavailable; check Node.js and storage permissions.'); }
 }
 
+const serveVehicleWraps = require('./lib/vehicle-wraps')();
 const mainHttpServer = http.createServer((req, res) => {
   // Keep the request available to the shared responder so every sufficiently
   // large JSON/text response can honor Accept-Encoding.  Previously only a
@@ -16149,7 +16150,12 @@ const mainHttpServer = http.createServer((req, res) => {
       });
     } catch { /* optional */ }
   }
-  if (req.url.startsWith('/pets/api/')) {
+  if (req.url === '/wraps' || req.url.startsWith('/wraps?') || req.url.startsWith('/wraps/')) {
+    serveVehicleWraps(req,res).catch(() => {
+      if (!res.headersSent) send(res,503,'Service unavailable','text/plain');
+      else res.end();
+    });
+  } else if (req.url.startsWith('/pets/api/')) {
     respondPet(req,res).catch(() => { if (!res.headersSent) send(res,503,{error:'Store unavailable'}); else res.end(); });
   } else if (req.url === '/pets' || req.url.startsWith('/pets?') || req.url.startsWith('/pets/')) {
     if (process.env.PET_STOREFRONT_ENABLED !== 'true') return send(res,404,{error:'Not found'});
