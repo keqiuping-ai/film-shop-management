@@ -56,7 +56,7 @@ test('Pacific dates, dashboard parity, no identities, demos, test orders or writ
 test('Free channels appear separately in all 14 daily reports and missing rows cannot be treated as zero',t=>{
   const {db}=setup(t,true);
   const report=snapshot(db,now);
-  const labels=['org_fb','org_ig','org_tiktok','org_yt','org_pin','org_home','org_share','org_store','org_groomer','org_group'];
+  const labels=['org_fb','org_ig','org_fbc','org_igc','org_tiktok','org_yt','org_pin','org_home','org_share','org_store','org_groomer','org_group'];
   assert.equal(report.daily.length,14);
   for(const {rows} of report.daily)
     assert.deepEqual(rows.filter(r=>r.ad.startsWith('org_')).map(r=>r.ad).sort(),[...labels].sort());

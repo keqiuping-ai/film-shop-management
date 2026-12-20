@@ -35,6 +35,7 @@ test('Delivery uses only fixed labels and excludes private traffic, bots and pre
 test('Tagged free channels require exact tuples, stay distinct from paid ads and survive checkout',t=>{
   const channels = [
     ['facebook','organic_social','org_fb'], ['instagram','organic_social','org_ig'],
+    ['facebook','organic_social','org_fbc'], ['instagram','organic_social','org_igc'],
     ['tiktok','organic_social','org_tiktok'], ['youtube','organic_social','org_yt'],
     ['pinterest','organic_social','org_pin'], ['quad','organic','org_home'],
     ['referral','organic','org_share'], ['store','qr','org_store'],
@@ -86,9 +87,9 @@ test('Tagged free channels require exact tuples, stay distinct from paid ads and
     assert.deepEqual([row.orders,row.sessions,row.paid,row.refunded,row.netCents],[3,3,2,1,22790]);
   }
   assert.equal(find('other').responses,1);
-  assert.equal(find('other').paid,10);
+  assert.equal(find('other').paid,channels.length);
   assert.equal(find(ad).paid,1);
-  assert.deepEqual([find('all').paid,find('all').previewPaid,find('all').netCents],[31,10,358745]);
+  assert.deepEqual([find('all').paid,find('all').previewPaid,find('all').netCents],[3*channels.length+1,channels.length,34685*channels.length+11895]);
 });
 test('No identity fields or client-supplied money. Visits deduplicate and only age out after 30 minutes',t=>{
   const {f,sql,advance,clock}=setup(t);
@@ -246,4 +247,26 @@ test('A preview order is a subset of orders, not a payment event or an anonymous
   assert.deepEqual(outcome(b),[1,1,1,21995,0,1,21995]);
   assert.deepEqual(outcome('all'),[6,5,3,64985,0,4,86980]);
   assert.deepEqual(outcome(ad),[0,0,0,0,0,0,0]);
+});
+
+test('Public Reel shortcuts open only the correct tagged preview and drop input parameters',async()=>{
+  const {createShopAssets}=require('../lib/pet-orders/shop-assets');
+  const shop=createShopAssets({},()=>{throw Error('No bucket access needed')});
+  async function request(url,method='GET') {
+    let result;
+    await shop.handle({method,url,headers:{}},{writeHead(status,headers){result={status,headers}},end(){}});
+    return result;
+  }
+  for (const [slug,src,ad] of [['fb12','facebook','org_fbc'],['ig12','instagram','org_igc']]){
+    const target='/pets/?tryon=1&utm_source='+src+'&utm_medium=organic_social&utm_campaign=pets_us_free&utm_content='+ad;
+    for (const method of ['GET','HEAD']) for (const suffix of ['','/','?fbclid=discard&utm_content=other','/?token=discard&next=https://example.invalid']){
+      const {status,headers}=await request('/pets/'+slug+suffix,method);
+      assert.equal(status,302);
+      assert.equal(headers.Location,target);
+      assert.equal(headers['Cache-Control'],'no-store');
+      assert.deepEqual(get(target),{ad,kind:'responses'});
+    }
+    assert.equal((await request('/pets/'+slug,'POST')).status,405);
+    assert.equal((await request('/pets/'+slug+'x')).status,404);
+  }
 });

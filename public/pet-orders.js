@@ -85,6 +85,8 @@
       tt_duo02:t('TikTok B · 双门同屏','TikTok B · Both doors'),
       org_fb:t('Facebook · 自然流量','Facebook · Organic'),
       org_ig:t('Instagram · 自然流量','Instagram · Organic'),
+      org_fbc:t('Facebook · 自然流量 C 版 12 秒','Facebook · Organic C 12s'),
+      org_igc:t('Instagram · 自然流量 C 版 12 秒','Instagram · Organic C 12s'),
       org_tiktok:t('TikTok · 自然流量','TikTok · Organic'),
       org_yt:t('YouTube · 自然流量','YouTube · Organic'),
       org_pin:t('Pinterest · 自然流量','Pinterest · Organic'),
