@@ -42,9 +42,9 @@ assert(!css.includes('.wrap-material-card.selected'), 'Informational cards must 
 assert(i18n.includes('Understand the materials before choosing a color'), 'Display-only guide English localization is missing');
 assert(i18n.includes('Color selection and inventory ordering below work exactly as before.'), 'Preserved workflow explanation localization is missing');
 assert(!i18n.includes('Your material choice filters the products'), 'Material filter wording must be removed');
-assert(html.includes('/customer.css?v=47-architectural-catalog'));
+assert(html.includes('/customer.css?v=48-pet-preview'));
 assert(html.includes('/customer-ordering.js?v=76-cut-packs'));
-assert(html.includes('/customer-i18n.js?v=46-custom-color-browse'));
+assert(html.includes('/customer-i18n.js?v=47-pet-preview'));
 assert(sw.includes('quad-global-management-20261119'));
 
 ['vinyl-swirl-detail.jpeg', 'tpu-reflection-clean.png', 'vinyl-aged-two-years.jpeg'].forEach(file => {

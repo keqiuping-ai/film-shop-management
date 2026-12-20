@@ -83,6 +83,16 @@
       meta_duo02_tryon:t('Meta B · 免费预览','Meta B · Free preview'),
       tt_duo01:t('TikTok A · 车门特写','TikTok A · Close-up'),
       tt_duo02:t('TikTok B · 双门同屏','TikTok B · Both doors'),
+      org_fb:t('Facebook · 自然流量','Facebook · Organic'),
+      org_ig:t('Instagram · 自然流量','Instagram · Organic'),
+      org_tiktok:t('TikTok · 自然流量','TikTok · Organic'),
+      org_yt:t('YouTube · 自然流量','YouTube · Organic'),
+      org_pin:t('Pinterest · 自然流量','Pinterest · Organic'),
+      org_home:t('QUAD 官网首页','QUAD homepage'),
+      org_share:t('好友分享链接','Friend referral link'),
+      org_store:t('QUAD 门店二维码','QUAD store QR'),
+      org_groomer:t('宠物美容店二维码','Pet groomer QR'),
+      org_group:t('Facebook · 社群','Facebook · Groups'),
       other:t('其他或未知来源','Other or unknown')
     };
     function picker(name, options) {
@@ -95,7 +105,7 @@
       ['days=1',t('今天','Today')],['days=1&offset=1',t('昨天','Yesterday')],
       ['days=3',t('近 3 天','Last 3 days')],['days=7',t('近 7 天','Last 7 days')]
     ]);
-    const source = picker(t('广告来源','Ad source'),Object.entries(labels));
+    const source = picker(t('流量来源','Traffic source'),Object.entries(labels));
     // Keep optional demo data out of the comparison and the required live rows.
     const demoLabel = t('演示 · Meta B（不计入投放）','Demo · Meta B (excluded from ad results)');
     const demoOption = new Option(demoLabel,'demo');
@@ -212,6 +222,8 @@
         [t('来源','Source'),'ad'],[t('响应','Served'),'responses'],[t('运行','Loads'),'loads'],[t('访问','Visits'),'views'],
         [t('选款或预览','Options'),'configure'],[t('点结账','Checkout'),'checkout'],[t('实付单','Paid'),'paid',n]
       ]);
+      sources.append(muted(t('免费渠道只统计带对应标记的链接。未标记或无法识别的访问归入其他或未知来源。转发后仍可能保留原链接的标记。',
+        'Free channels count tagged links only. Untagged or unrecognized visits appear under Other or unknown. Forwarded links may retain their original tags.')));
       body.replaceChildren(top,previews,grid,sources);
     }
     async function load() {

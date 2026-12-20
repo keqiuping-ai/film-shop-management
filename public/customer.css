@@ -75,6 +75,12 @@
 .wrap-model-search{position:relative}.wrap-model-suggestions{position:absolute;z-index:20;top:100%;left:0;width:min(360px,84vw);max-height:280px;overflow:auto;background:#fff;border:2px solid #111;box-shadow:0 12px 28px #0003}.wrap-model-suggestions.hidden{display:none}.wrap-model-suggestion{display:grid;grid-template-columns:48px 1fr;align-items:center;gap:9px;width:100%;min-height:54px;padding:5px;border:0;border-bottom:1px solid #d7dbd5;background:#fff;color:#111;text-align:left}.wrap-model-suggestion:last-child{border-bottom:0}.wrap-model-suggestion:hover,.wrap-model-suggestion:focus{background:#eef0ec}.wrap-model-suggestion img{width:48px;height:42px;object-fit:cover}.wrap-model-suggestion span,.wrap-model-suggestion b,.wrap-model-suggestion small{display:block}.wrap-model-suggestion b{font-size:12px}.wrap-model-suggestion small{margin-top:2px;color:#68706d;font-size:10px}
 .wrap-model-search .window-film-inventory-results{top:42px;right:auto;width:min(620px,84vw)}
 
+.brand-hero .hero-actions{flex-wrap:wrap}
+.brand-hero .hero-actions .pet-preview-link{display:inline-flex;align-items:center;justify-content:center;gap:9px;grid-column:1/-1;text-align:center;color:var(--lime);border-color:#799a35;background:#202817}
+.brand-hero .pet-preview-link svg{flex:none}
+.brand-hero .pet-preview-link:is(:hover,:focus-visible){background:#2b391e;border-color:var(--lime)}
+.brand-hero .pet-preview-link:focus-visible{outline:2px solid white;outline-offset:2px}
+
 /* Compact mobile landing and unmistakable catalog navigation. */
 @media(max-width:760px){
   .brand-header{padding:7px 10px}
@@ -88,6 +94,7 @@
   .brand-hero.text-only p{font-size:12px;line-height:1.35;margin:0}
   .brand-hero.text-only .hero-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:12px}
   .brand-hero.text-only .hero-actions>*{min-height:36px;padding:0 7px;font-size:9px}
+  .brand-hero.text-only .hero-actions .pet-preview-link{min-height:44px;font-size:11px;padding:6px 9px}
   .order-center-header{gap:7px;padding:calc(7px + env(safe-area-inset-top)) 9px 7px}
   .order-center-brand{gap:7px}
   .order-center-brand img{width:34px;height:34px;border-radius:7px}

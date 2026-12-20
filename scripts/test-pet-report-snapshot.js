@@ -9,7 +9,7 @@ const { reportBucket, petPhotoBucket } = require('../lib/pet-orders/s3');
 const { enabled, snapshot, project } = require('../lib/pet-orders/report-snapshot');
 
 const now = Date.parse('2026-12-18T08:01:00Z');
-function setup(t) {
+function setup(t,free=false) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec('CREATE TABLE orders(id TEXT PRIMARY KEY,created_at TEXT,data TEXT,payment_status TEXT,payment_total INTEGER,checkout_session_id TEXT)');
@@ -26,6 +26,13 @@ function setup(t) {
   insert.run('private-order',timestamp,JSON.stringify(order),'partially_refunded',16900,'cs_live_fixture');
   insert.run('ignored',timestamp,JSON.stringify(order),'paid',16900,'cs_test_fixture');
   insert.run('demo',timestamp,JSON.stringify({...order,utm_campaign:'qa_only'}),'paid',16900,'cs_live_demo');
+  if (free) {
+    const sample={flow:'pay_first',utm_source:'groomer',utm_medium:'qr',utm_campaign:'pets_us_free',
+      utm_content:'org_groomer',previewed:true};
+    f.served({ad:sample.utm_content,kind:'loads'});
+    f.event({visit:randomUUID(),ad:sample.utm_content,step:'preview_ready'});
+    insert.run('sample',timestamp,JSON.stringify(sample),'paid',11895,'cs_live_fixture');
+  }
   db.exec('PRAGMA query_only=ON; BEGIN');
   return {db,visit};
 }
@@ -45,6 +52,26 @@ test('Pacific dates, dashboard parity, no identities, demos, test orders or writ
   assert.doesNotMatch(JSON.stringify(report),/demo|private-order|cs_live|example.invalid/);
   assert.ok(Buffer.byteLength(JSON.stringify(report)) < 128 * 1024);
   assert.deepEqual(project(report,now),report);
+});
+test('Free channels appear separately in all 14 daily reports and missing rows cannot be treated as zero',t=>{
+  const {db}=setup(t,true);
+  const report=snapshot(db,now);
+  const labels=['org_fb','org_ig','org_tiktok','org_yt','org_pin','org_home','org_share','org_store','org_groomer','org_group'];
+  assert.equal(report.daily.length,14);
+  for(const {rows} of report.daily)
+    assert.deepEqual(rows.filter(r=>r.ad.startsWith('org_')).map(r=>r.ad).sort(),[...labels].sort());
+  const rows=report.daily[1].rows;
+  const groomer=rows.find(r=>r.ad==='org_groomer');
+  assert.deepEqual([groomer.loads,groomer.previewReady,groomer.orders,groomer.previewPaid,groomer.netCents],[1,1,1,1,11895]);
+  assert.equal(rows.find(r=>r.ad==='other').orders,0);
+  assert.equal(rows[0].netCents,16900+11895);
+  // Include headroom for growing counters, not only a sparse snapshot.
+  const busy=structuredClone(report);
+  for(const {rows} of busy.daily) for(const row of rows)
+    for(const key of Object.keys(row)) if(key!=='ad') row[key]=key.endsWith('Cents')?9999999:999;
+  assert.ok(Buffer.byteLength(JSON.stringify(project(busy,now))) < 128*1024);
+  rows.splice(rows.indexOf(groomer),1);
+  assert.throws(()=>project(report,now));
 });
 test('reject old, missing, duplicate, non-numeric or stale-day input; ignore unknown fields',t => {
   const {db} = setup(t);

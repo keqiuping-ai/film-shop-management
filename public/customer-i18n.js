@@ -18,6 +18,7 @@
     ['Professional window film, paint protection film, color wrap, and architectural safety film solutions—supported by our U.S. team and global manufacturing capabilities.','米国チームとグローバルな製造力が支える、ウインドウフィルム、PPF、カーラッピング、建築用安全フィルム。','미국 팀과 글로벌 제조 역량이 지원하는 윈도 필름, PPF, 컬러 랩 및 건축 안전 필름 솔루션.','Soluciones profesionales de película para ventanas, PPF, rotulación de color y seguridad arquitectónica, respaldadas por nuestro equipo de EE. UU. y fabricación global.','由美国团队与全球制造能力支持的专业窗膜、漆面保护膜、改色膜及建筑安全膜解决方案。'],
     ['EXPLORE PRODUCTS','製品を見る','제품 보기','VER PRODUCTOS','浏览产品'],
     ['DEALER ORDERING','販売店発注','딜러 주문','PEDIDOS DE DISTRIBUIDOR','经销商订购'],
+    ['PET CAR DECALS · FREE PREVIEW','ペットのカーステッカーを無料でプレビュー','반려동물 차량 스티커 무료 미리보기','VISTA PREVIA GRATIS DE CALCOMANÍAS PARA AUTO DE TU MASCOTA','宠物车贴 · 免费预览'],
     ['NEW PRODUCT · FEATURED RELEASE','新製品・注目の新作','신제품 · 주요 출시','NUEVO PRODUCTO · LANZAMIENTO DESTACADO','新产品 · 重点发布'],
     ['Tesla Panoramic Roof Exterior Heat-Rejection Film','テスラ・パノラマルーフ外貼り遮熱フィルム','테슬라 파노라마 루프 외부 시공 열차단 필름','Película exterior de rechazo de calor para techo panorámico Tesla','特斯拉全景天幕外贴隔热膜'],
     ['Tesla Panoramic Roof','テスラ・パノラマルーフ','테슬라 파노라마 루프','Techo panorámico Tesla','特斯拉全景天幕'],

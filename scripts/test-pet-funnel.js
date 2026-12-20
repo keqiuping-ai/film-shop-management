@@ -32,6 +32,64 @@ test('Delivery uses only fixed labels and excludes private traffic, bots and pre
   assert.equal(get('/pets/api/config'),undefined);
   assert.equal(get('/pets/api/config',{'x-pet-entry':'user@example.invalid'}),undefined);
 });
+test('Tagged free channels require exact tuples, stay distinct from paid ads and survive checkout',t=>{
+  const channels = [
+    ['facebook','organic_social','org_fb'], ['instagram','organic_social','org_ig'],
+    ['tiktok','organic_social','org_tiktok'], ['youtube','organic_social','org_yt'],
+    ['pinterest','organic_social','org_pin'], ['quad','organic','org_home'],
+    ['referral','organic','org_share'], ['store','qr','org_store'],
+    ['groomer','qr','org_groomer'], ['facebook','organic_social','org_group']
+  ];
+  const {f,sql,clock}=setup(t);
+  const insert=sql.prepare('INSERT INTO orders VALUES(?,?,?,?,?,?)');
+  const add=(data,status='paid',refund=0,session='cs_live_fixture')=>{
+    insert.run(randomUUID(),new Date(clock()).toISOString(),
+      JSON.stringify({flow:'pay_first',...data,_payment:{refundedCents:refund}}),status,11895,session);
+  };
+  const href=data=>'/pets/?tryon=1&'+new URLSearchParams(data);
+  for(const [utm_source,utm_medium,utm_content] of channels) {
+    const data={utm_source,utm_medium,utm_content,utm_campaign:'pets_us_free'};
+    const url=href(data);
+    assert.deepEqual(get(url),{ad:utm_content,kind:'responses'});
+    assert.equal(get(url.replace('tryon=1&','')).ad,utm_content);
+    assert.equal(get(url,{dnt:'1'}),undefined);
+    assert.equal(get(url+'&qa=1'),undefined);
+    assert.equal(get(url+'&order=example'),undefined);
+    for (const key of Object.keys(data)) {
+      const copy={...data};
+      delete copy[key];
+      assert.equal(get(href(copy)).ad,'other');
+      assert.equal(get(url+'&'+key+'='+data[key]).ad,'other');
+    }
+    for(const invalid of [{utm_source:utm_source==='instagram'?'facebook':'instagram'},
+      {utm_medium:'paid_social'},{utm_campaign:'pets_us_2612'},{utm_content:'meta_duo01_tryon'},
+      {utm_content:'constructor'}]) assert.equal(get(href({...data,...invalid})).ad,'other');
+    f.served(get(url)); f.served(get('/pets/api/config',{'x-pet-entry':utm_content}));
+    const visit=randomUUID();
+    for(const step of ['view','preview_open','preview_ready','preview_ready','checkout'])
+      assert.equal(f.event({visit,ad:utm_content,step}),true);
+    add({...data,previewed:true},'partially_refunded',1000);
+    add({...data,previewed:true},'refunded',11895);
+    add({...data,previewed:true},'paid',0,'cs_test_fixture');
+    add({...data,previewed:true,utm_campaign:'qa_only'});
+    add({...data,utm_medium:'paid_social'});
+    add(data);
+  }
+  f.served(get('/pets/?tryon=1'));
+  add(tags);
+  const {rows}=f.report(1,0);
+  const find=key=>rows.find(r=>r.ad===key);
+  for(const [,,label] of channels) {
+    const row=find(label);
+    assert.deepEqual([row.responses,row.loads,row.views,row.previewOpen,row.previewReady,row.checkout],[1,1,1,1,1,1]);
+    assert.deepEqual([row.previewOrders,row.previewSessions,row.previewPaid,row.previewNetCents],[2,2,1,10895]);
+    assert.deepEqual([row.orders,row.sessions,row.paid,row.refunded,row.netCents],[3,3,2,1,22790]);
+  }
+  assert.equal(find('other').responses,1);
+  assert.equal(find('other').paid,10);
+  assert.equal(find(ad).paid,1);
+  assert.deepEqual([find('all').paid,find('all').previewPaid,find('all').netCents],[31,10,358745]);
+});
 test('No identity fields or client-supplied money. Visits deduplicate and only age out after 30 minutes',t=>{
   const {f,sql,advance,clock}=setup(t);
   const visit=randomUUID(), data={visit,ad,step:'view'};
