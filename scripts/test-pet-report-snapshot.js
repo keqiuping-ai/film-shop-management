@@ -40,6 +40,11 @@ test('Pacific dates, dashboard parity, no identities, demos, test orders or writ
   const {db,visit} = setup(t);
   const report = snapshot(db,now);
   const [today,yesterday] = report.daily;
+  for (const {rows} of report.daily)
+    assert.equal(rows.filter(r=>r.ad==='meta_duo03_tryon').length,1);
+  const missingC = structuredClone(report);
+  missingC.daily[0].rows=missingC.daily[0].rows.filter(r=>r.ad!=='meta_duo03_tryon');
+  assert.throws(()=>project(missingC,now));
   const all = yesterday.rows[0], b = yesterday.rows.find(row => row.ad==='meta_duo02_tryon');
   assert.equal(report.since,new Date(now-120000).toISOString());
   assert.equal(today.from,'2026-12-18');

@@ -81,6 +81,7 @@
       meta_duo02:t('Meta B · 双门同屏','Meta B · Both doors'),
       meta_duo01_tryon:t('Meta A · 免费预览','Meta A · Free preview'),
       meta_duo02_tryon:t('Meta B · 免费预览','Meta B · Free preview'),
+      meta_duo03_tryon:t('Meta C · 免费预览','Meta C · Free preview'),
       tt_duo01:t('TikTok A · 车门特写','TikTok A · Close-up'),
       tt_duo02:t('TikTok B · 双门同屏','TikTok B · Both doors'),
       org_fb:t('Facebook · 自然流量','Facebook · Organic'),
