@@ -5403,7 +5403,7 @@ function fieldSalesAccountTypeGroup(account) {
 
 function fieldSalesAccountMarket(account) {
   const marketId = String(account.marketId || '').toLowerCase();
-  if (['los-angeles', 'las-vegas', 'san-francisco', 'seattle', 'phoenix', 'vancouver'].includes(marketId)) return marketId;
+  if (['los-angeles', 'las-vegas', 'san-francisco', 'seattle', 'phoenix', 'vancouver','mexico-city'].includes(marketId)) return marketId;
   const branchId = String(account.branchId || '').toLowerCase();
   const value = `${account.city || ''} ${account.address || ''}`.toLowerCase();
   if (branchId.includes('vegas') || /las vegas|henderson|north las vegas|nevada|\bnv\b/.test(value)) return 'las-vegas';
@@ -5416,15 +5416,15 @@ function fieldSalesAccountMarket(account) {
 
 function fieldSalesMarketLabel(market) {
   const labels = lang === 'zh'
-    ? { 'los-angeles':'洛杉矶', 'las-vegas':'拉斯维加斯', 'san-francisco':'旧金山', seattle:'西雅图', phoenix:'凤凰城', vancouver:'温哥华' }
-    : { 'los-angeles':'Los Angeles', 'las-vegas':'Las Vegas', 'san-francisco':'San Francisco', seattle:'Seattle', phoenix:'Phoenix', vancouver:'Vancouver' };
+    ? { 'los-angeles':'洛杉矶', 'las-vegas':'拉斯维加斯', 'san-francisco':'旧金山', seattle:'西雅图', phoenix:'凤凰城', vancouver:'温哥华', 'mexico-city':'墨西哥／墨西哥城' }
+    : { 'los-angeles':'Los Angeles', 'las-vegas':'Las Vegas', 'san-francisco':'San Francisco', seattle:'Seattle', phoenix:'Phoenix', vancouver:'Vancouver', 'mexico-city':'Mexico / Mexico City' };
   return labels[market] || market;
 }
 
 function fieldSalesUnassignedAccounts(accounts) {
   if (!accounts.length) return '';
   const unique = values => [...new Set(values.map(value => String(value || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const marketOrder = ['los-angeles', 'las-vegas', 'san-francisco', 'seattle', 'phoenix', 'vancouver'];
+  const marketOrder = ['los-angeles', 'las-vegas', 'san-francisco', 'seattle', 'phoenix', 'vancouver','mexico-city'];
   const cities = marketOrder.filter(market => accounts.some(account => fieldSalesAccountMarket(account) === market));
   const cityFilteredAccounts = accounts.filter(account => fieldSalesUnassignedCity === 'all' || fieldSalesAccountMarket(account) === fieldSalesUnassignedCity);
   const typeFilteredAccounts = cityFilteredAccounts.filter(account =>

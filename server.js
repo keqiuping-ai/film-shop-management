@@ -51,7 +51,8 @@ const REGIONAL_FIELD_SALES_IMPORTS = [
   { marketId:'san-francisco', marketLabel:'旧金山', accountPrefix:'sf', photoPrefix:'sf', file:path.join(ROOT, 'migrations', 'san-francisco-field-sales-2026-10-14.json') },
   { marketId:'seattle', marketLabel:'西雅图', accountPrefix:'sea', photoPrefix:'sea', file:path.join(ROOT, 'migrations', 'seattle-field-sales-2026-10-14.json') },
   { marketId:'phoenix', marketLabel:'凤凰城', accountPrefix:'phx', photoPrefix:'phx', file:path.join(ROOT, 'migrations', 'phoenix-field-sales-2026-10-14.json') },
-  { marketId:'vancouver', marketLabel:'温哥华', accountPrefix:'van', photoPrefix:'van', file:path.join(ROOT, 'migrations', 'vancouver-field-sales-2026-10-14.json') }
+  { marketId:'vancouver', marketLabel:'温哥华', accountPrefix:'van', photoPrefix:'van', file:path.join(ROOT, 'migrations', 'vancouver-field-sales-2026-10-14.json') },
+  { marketId:'mexico-city', marketLabel:'墨西哥城', accountPrefix:'mex', photoPrefix:'mex', file:path.join(ROOT, 'migrations', 'mexico-city-field-sales.json') }
 ];
 const MAX_MESSAGE_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_AVATAR_DATA_URL_BYTES = 2 * 1024 * 1024;
@@ -1142,6 +1143,19 @@ function applyRegionalFieldSalesProspectImports() {
   for (const config of REGIONAL_FIELD_SALES_IMPORTS) {
     if (!fs.existsSync(config.file)) continue;
     const seed = JSON.parse(fs.readFileSync(config.file, 'utf8'));
+    if (config.marketId === 'mexico-city' && Array.isArray(seed.rows)) {
+      seed.records = seed.rows.map(([businessName,address,phone,website,email,visitRegion,customerSegment,verified=false,hours=''], index) => ({
+        publicRecordId:`MX${String(index+1).padStart(3,'0')}`, businessName,address,phone:`+52 ${phone}`,website,email,visitRegion,customerSegment,
+        city:'Mexico City', visitStop:index+1, route:'MX', visitBatch:'MX',
+        services:customerSegment === 'wholesale' ? '汽车膜批发／分销' : '汽车贴膜零售／安装',
+        googleMapsUrl:`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${businessName} ${address}`)}`,
+        googleVerificationStatus:verified ? 'confirmed' : 'needs_review', googleBusinessName:verified ? businessName : '',
+        googleBusinessAddress:verified ? address : '', googleBusinessHours:hours, googleHasBusinessHours:verified,
+        googleHasBusinessPhotos:verified, googleAddressMatches:verified, active:true,
+        serviceEvidence:verified ? 'Google Maps 门店详情已核对地址、电话、营业信息及照片入口；门头照片仍待现场确认。' : '公开官网、品牌授权名录或商业目录线索；出发前核实。'
+      }));
+      seed.recordCount = seed.records.length;
+    }
     const versionKey = String(seed.version || `${config.marketId}-field-sales-2026-10-14-v1`);
     if (db.regionalFieldSalesImportVersions[config.marketId] === versionKey) continue;
     let createdAccounts = 0;
@@ -1175,11 +1189,16 @@ function applyRegionalFieldSalesProspectImports() {
       }
       account.branchId = account.branchId || 'los-angeles';
       account.marketId = config.marketId;
+      if (config.marketId === 'mexico-city') {
+        account.customerSegment = source.customerSegment;
+        if (!account.email && source.email) account.email = source.email;
+      }
       account.publicRecordId = recordId;
       account.importBatchId = versionKey;
       account.website = String(source.website || '').slice(0, 500);
       account.googleMapsUrl = String(source.googleMapsUrl || '').slice(0, 1000);
       applyGoogleFieldSalesVerification(account, source);
+      if (config.marketId === 'mexico-city' && source.googleVerificationStatus === 'needs_review') account.active = true;
       account.directorySource = String(source.directorySource || '').slice(0, 1000);
       account.socialLinks = source.socialLinks && typeof source.socialLinks === 'object' ? source.socialLinks : {};
       account.services = String(source.services || '').slice(0, 3000);

@@ -55,6 +55,7 @@ let salesNearbyOrigin = null;
 let salesActiveAccountId = '';
 let salesSelectedRegion = '';
 let salesSelectedCity = '';
+let salesSelectedCountry = 'existing';
 let salesSelectedCustomerCategory = 'automotive';
 let salesCustomerView = 'browse';
 let salesInventoryPricingQuery = '';
@@ -1693,7 +1694,7 @@ const SALES_CITY_LABELS = {
   'los-angeles': { zh:'洛杉矶', en:'Los Angeles' },
   'las-vegas': { zh:'拉斯维加斯', en:'Las Vegas' },
   'san-francisco': { zh:'旧金山', en:'San Francisco' },
-  seattle: { zh:'西雅图', en:'Seattle' }, phoenix: { zh:'凤凰城', en:'Phoenix' }, vancouver: { zh:'温哥华', en:'Vancouver' }
+  seattle: { zh:'西雅图', en:'Seattle' }, phoenix: { zh:'凤凰城', en:'Phoenix' }, vancouver: { zh:'温哥华', en:'Vancouver' }, 'mexico-city': { zh:'墨西哥城', en:'Mexico City' }
 };
 const SALES_REGION_ENGLISH = {
   '西区／圣莫尼卡':'Westside / Santa Monica','南湾／长滩':'South Bay / Long Beach','洛杉矶中心／东南区':'Central Los Angeles / Southeast LA','圣费尔南多谷／文图拉走廊':'San Fernando Valley / Ventura Corridor','圣克拉丽塔／羚羊谷':'Santa Clarita / Antelope Valley','圣盖博谷／内陆东区':'San Gabriel Valley / Inland East','橙县':'Orange County',
@@ -1724,6 +1725,7 @@ function salesCustomerTypeValue(type) {
 }
 function salesAccountCategory(account) {
   if (String(account?.customerSegment || '') === 'chinese-service' || account?.chineseServiceVerified === true) return 'chinese-service';
+  if (account?.marketId === 'mexico-city') return account.customerSegment === 'wholesale' ? 'wholesale' : 'retail';
   const interests = Array.isArray(account?.interestedProducts) ? account.interestedProducts : [];
   const architectural = String(account?.customerType || '') === '建筑膜客户'
     || Boolean(String(account?.architecturalServices || '').trim())
@@ -1731,6 +1733,8 @@ function salesAccountCategory(account) {
   return architectural ? 'architectural' : 'automotive';
 }
 function salesCategoryLabel(category) {
+  if (category === 'wholesale') return lang === 'en' ? 'Wholesale Film Suppliers' : '汽车膜批发商';
+  if (category === 'retail') return lang === 'en' ? 'Retail & Installation' : '零售贴膜店';
   if (category === 'chinese-service') return lang === 'en' ? 'Chinese-Speaking Film Shops' : '中文服务贴膜店';
   if (category === 'architectural') return lang === 'en' ? 'Architectural Film' : '建筑膜';
   return lang === 'en' ? 'Automotive Film' : '汽车膜';
@@ -1916,7 +1920,7 @@ function salesHomeHtml() {
       && account.leadPool !== true
       && String(account.assignedUserId || '') === String(user?.id || ''))
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-  const cityOrder = ['los-angeles', 'las-vegas', 'san-francisco', 'seattle', 'phoenix', 'vancouver'];
+  const cityOrder = salesSelectedCountry === 'mexico' ? ['mexico-city'] : ['los-angeles', 'las-vegas', 'san-francisco', 'seattle', 'phoenix', 'vancouver'];
   const cityGroups = cityOrder.reduce((groups, city) => ({ ...groups, [city]:[] }), {});
   accounts.forEach(account => (cityGroups[salesAccountMarket(account)] ||= []).push(account));
   if (!salesSelectedCity || !cityOrder.includes(salesSelectedCity)) {
@@ -1924,10 +1928,10 @@ function salesHomeHtml() {
     salesSelectedCity = cityGroups[preferredCity]?.length ? preferredCity : (cityOrder.find(city => cityGroups[city]?.length) || 'los-angeles');
   }
   const cityAccounts = cityGroups[salesSelectedCity] || [];
-  const categoryGroups = { automotive:[], architectural:[], 'chinese-service':[] };
+  const categoryGroups = { automotive:[], architectural:[], 'chinese-service':[], wholesale:[], retail:[] };
   cityAccounts.forEach(account => categoryGroups[salesAccountCategory(account)].push(account));
-  const availableCategories = salesSelectedCity === 'los-angeles' ? ['automotive','architectural','chinese-service'] : ['automotive','architectural'];
-  if (!availableCategories.includes(salesSelectedCustomerCategory)) salesSelectedCustomerCategory = 'automotive';
+  const availableCategories = salesSelectedCity === 'mexico-city' ? ['wholesale','retail','chinese-service'] : salesSelectedCity === 'los-angeles' ? ['automotive','architectural','chinese-service'] : ['automotive','architectural'];
+  if (!availableCategories.includes(salesSelectedCustomerCategory)) salesSelectedCustomerCategory = availableCategories[0];
   const categoryAccounts = categoryGroups[salesSelectedCustomerCategory] || [];
   const regionGroups = categoryAccounts.reduce((groups, account) => {
     const region = salesAccountRegion(account);
@@ -1966,6 +1970,7 @@ function salesHomeHtml() {
     <section class="sales-design-hero"><small>QUaD FIELD SALES</small><h2>客户拜访</h2><p>选择区域和客户，拍照定位，填写结果</p></section>
     <nav class="sales-simple-secondary sales-simple-secondary-top" aria-label="${lang === 'en' ? 'Quick actions' : '常用功能'}">${secondary}</nav>
     ${myCustomersPanel}
+    <section class="sales-simple-step"><header><div><b>${lang === 'en' ? 'Country / market' : '国家／市场'}</b></div></header><div class="sales-city-grid"><button class="${salesSelectedCountry === 'existing' ? 'active' : ''}" onclick="selectSalesCountry('existing')">${lang === 'en' ? 'US / Canada' : '美国／加拿大'}</button><button class="${salesSelectedCountry === 'mexico' ? 'active' : ''}" onclick="selectSalesCountry('mexico')">${lang === 'en' ? 'Mexico' : '墨西哥'}</button></div></section>
     <section class="sales-simple-step"><header><i>1</i><div><b>选择城市</b><span>各城市客资、方向和路线独立显示</span></div></header><div class="sales-city-grid">${cityOrder.map(city => `<button class="${city === salesSelectedCity ? 'active' : ''}" onclick="selectSalesCity('${city}')"><b>${escapeHtml(salesCityLabel(city))}</b><span>${cityGroups[city]?.length || 0} ${lang === 'en' ? 'customers' : '位客户'}</span></button>`).join('')}</div></section>
     <section class="sales-simple-step"><header><i>2</i><div><b>选择客户类型</b><span>汽车膜、建筑膜与中文服务门店分开显示</span></div></header><div class="sales-category-grid">${availableCategories.map(category => `<button class="${category === salesSelectedCustomerCategory ? 'active' : ''}" onclick="selectSalesCustomerCategory('${category}')"><b>${escapeHtml(salesCategoryLabel(category))}</b><span>${categoryGroups[category].length} ${lang === 'en' ? 'customers' : '位客户'}</span></button>`).join('')}</div></section>
     <section class="sales-simple-step"><header><i>3</i><div><b>选择拜访区域</b><span>${lang === 'en' ? `Only show ${escapeHtml(salesCategoryLabel(salesSelectedCustomerCategory).toLowerCase())} customers in ${escapeHtml(salesCityLabel(salesSelectedCity))}` : `只显示${escapeHtml(salesCityLabel(salesSelectedCity))}的${escapeHtml(salesCategoryLabel(salesSelectedCustomerCategory))}客户`}</span></div></header><div class="sales-region-grid">${regions.map(region => `<button class="${region === salesSelectedRegion ? 'active' : ''}" onclick="selectSalesRegion('${region}')"><b>${escapeHtml(salesRegionLabel(region))}</b><span>${regionGroups[region].length} ${lang === 'en' ? 'customers' : '位客户'}</span></button>`).join('') || '<p class="hint">这个类型还没有客户资料。</p>'}</div></section>
@@ -1975,7 +1980,7 @@ function salesHomeHtml() {
 
 function salesAccountMarket(account) {
   const marketId = String(account.marketId || '').toLowerCase();
-  if (['los-angeles', 'las-vegas', 'san-francisco', 'seattle', 'phoenix', 'vancouver'].includes(marketId)) return marketId;
+  if (['los-angeles', 'las-vegas', 'san-francisco', 'seattle', 'phoenix', 'vancouver','mexico-city'].includes(marketId)) return marketId;
   const branchId = String(account.branchId || '').toLowerCase();
   const value = `${account.city || ''} ${account.address || ''}`.toLowerCase();
   if (branchId.includes('vegas') || /las vegas|henderson|north las vegas|nevada|\bnv\b/.test(value)) return 'las-vegas';
@@ -2003,7 +2008,7 @@ function selectSalesRegion(region) {
 
 function selectSalesCustomerCategory(category) {
   salesCustomerView = 'browse';
-  salesSelectedCustomerCategory = ['automotive', 'architectural', 'chinese-service'].includes(category) ? category : 'automotive';
+  salesSelectedCustomerCategory = ['automotive', 'architectural', 'chinese-service','wholesale','retail'].includes(category) ? category : 'automotive';
   salesSelectedRegion = '';
   render();
 }
@@ -2014,6 +2019,11 @@ function selectSalesCity(city) {
   salesSelectedCustomerCategory = 'automotive';
   salesSelectedRegion = '';
   render();
+}
+
+function selectSalesCountry(country) {
+  salesSelectedCountry = country === 'mexico' ? 'mexico' : 'existing';
+  selectSalesCity(salesSelectedCountry === 'mexico' ? 'mexico-city' : 'los-angeles');
 }
 
 function openSalesMyCustomers() {
