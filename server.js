@@ -10619,7 +10619,7 @@ async function api(req, res) {
         version:versionKey,
         accounts:(db.salesAccounts || []).filter(item => item.active !== false && item.marketId === config.marketId && item.importBatchId === versionKey).length,
         architecturalAccounts:(db.salesAccounts || []).filter(item => item.active !== false && item.marketId === config.marketId && item.importBatchId === versionKey && (item.customerType === '建筑膜客户' || String(item.architecturalServices || '').trim())).length,
-        photos:(db.salesAttachments || []).filter(item => item.referenceMaterial === true && item.id.startsWith(`${config.photoPrefix}-reference-photo-`)).length,
+        photos:(db.salesAttachments || []).filter(item => item.referenceMaterial === true && (item.id.startsWith(`${config.photoPrefix}-reference-photo-`) || (config.marketId === 'mexico-city' && item.id.startsWith('mex-storefront-reference-')))).length,
         routes:Number(summary.routes || 0),
         batches:Number(summary.batches || 0),
         totalAudited:Number(summary.accounts || 0),
