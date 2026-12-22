@@ -1,0 +1,11 @@
+{
+  "version": "mexico-city-storefront-photos-v1",
+  "photos": [
+    {"id":"MX001","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb46dGlD9i-ToGRhKoaYNI17IC9QuZn5AHs_0-jpNtfyTTyqBqc8P1sURRhgj3HqQKK762Uj75kwOC5byC_YWwPZZT1pxnYagURjWnIboJZO7rlL7E7QnbFV0IvlM5pLBMXtw9Jn_NjpkHwb=w203-h114-k-no","description":"Google Maps 门牌639入口照片；拍摄时间待核实"},
+    {"id":"MX002","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb7TxVYJqFcPmm5sUG6ZwbAgfevevvqTjHGPQb4qesqWpYZTXOCbUZNlAGT9axzGguR18QyUW3pNt7xPxR52wx9TnBxN-UFs2rjwTW7Fq9-8NEOJ0L96wQ8umb539gFoKMtbI7m9=w390-h326-n-k-no","description":"Google Maps 外观资料，2018年3月；现状待核实"},
+    {"id":"MX003","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb6uWXD0qXHFHDdf-jMT-J_IKKM2I-VdCYXT2growH49Y_35whOe8dm9L6LDWVIux2VNQIc2m-PzlII_t0MC_-IY2ZMFtVmyNmRZid579qpCZwWHuR5FbKfKw25jN7HF1fzoBQQQdjxFovrq=w203-h114-k-no","description":"Google Maps 外观分类正门照片；2022年5月"},
+    {"id":"MX005","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb6VSqxinO7edU-64U7Xr4FagCSUbmK79iJCxZLg01hZr75K9X88w6-ZlMwrg6xqkM8datmm3eY7HjXcU4WMl2ODDLOYyYVCljnppu6GETLLsy5bFRMwyyYeeIlsZ2U7LaJf6EA=w203-h152-k-no","description":"Google Maps 商家上传入口照片，2018年7月；可能为旧址，仅供历史参考"},
+    {"id":"MX021","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb4x9K2E_qdj-iX_C1ERlnCtopMbqdoMrsBx_N9L0PtvcZOUTypwEoyKz_cIcVGAti-VtqeHfnlCsZ8SUieoPmC0upgrgX5k0RxiDpnayVIcxE6j9wD3HgWFtE8-qIEYmQ4N5Z65=w203-h270-k-no","description":"Google Maps 外观分类照片；门头细节仍待现场核实"},
+    {"id":"MX024","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb5EnakFvvp4Jjk_zpbddfegAWpC8nJk8BqNuSnVFacuXNagX83oL7YsKH7fG_f5yQAzQfS6O5gq59sVbic3j35RZpksfAJF6OGBvx-pT5ym5ikCZbfv88Slt7fsSyOSPsaMlL8=w203-h152-k-no","description":"Google Maps 外观分类照片；门头细节仍待现场核实"}
+  ]
+}

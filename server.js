@@ -1121,6 +1121,44 @@ function applyLasVegasFieldSalesProspectImport() {
   writeDb(db);
 }
 
+function applyMexicoCityStorefrontPhotos() {
+  const enabled = process.env.ENABLE_REGIONAL_FIELD_SALES_IMPORT === 'true'
+    || DATA_DIR === '/app/data'
+    || Boolean(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_SERVICE_ID);
+  if (!enabled) return;
+  const seed = JSON.parse(fs.readFileSync(path.join(ROOT, 'migrations', 'mexico-city-storefront-photos.json'), 'utf8'));
+  const db = readDb();
+  if (db.mexicoCityStorefrontPhotoVersion === seed.version) return;
+  const accounts = (db.salesAccounts || []).filter(account => account.marketId === 'mexico-city');
+  if (!accounts.length) return;
+  const now = new Date().toISOString();
+  db.salesAttachments ||= [];
+  let added = 0;
+  for (const photo of seed.photos) {
+    const account = accounts.find(item => item.publicRecordId === photo.id);
+    if (!account) continue;
+    const attachmentId = `mex-storefront-reference-${photo.id.toLowerCase()}`;
+    if (!db.salesAttachments.some(item => item.id === attachmentId)) {
+      db.salesAttachments.unshift({
+        id:attachmentId, objectId:account.id, accountId:account.id, visitId:'',
+        userId:'system-import', userName:'公开客户资料导入', branchId:account.branchId,
+        fileName:`${account.businessName} 门店外观参考照片`, contentType:photo.id === 'MX002' ? 'image/png' : 'image/jpeg', sizeBytes:0,
+        url:photo.url, referenceMaterial:true, locationVerified:false,
+        sourceLabel:photo.description, sourceUrl:account.googleMapsUrl || '', createdAt:now
+      });
+      added++;
+    }
+    account.referencePhotoUrls = [...new Set([...(account.referencePhotoUrls || []), photo.url])];
+  }
+  db.mexicoCityStorefrontPhotoVersion = seed.version;
+  const summary = db.regionalFieldSalesImportSummaries?.['mexico-city'];
+  if (summary) summary.photos = db.salesAttachments.filter(item => item.id.startsWith('mex-storefront-reference-')).length;
+  fs.mkdirSync(BACKUP_DIR, { recursive:true });
+  fs.copyFileSync(DB_FILE, path.join(BACKUP_DIR, `db-before-mexico-storefront-photos-${now.replace(/[:.]/g,'-')}.json`));
+  audit(db, { id:'system-import', name:'公开客户资料导入' }, 'import-mexico-city-storefront-photos', {collection:'salesAttachments', detail:`新增 ${added} 张墨西哥城公开门店外观参考照片`});
+  writeDb(db);
+}
+
 function applyRegionalFieldSalesProspectImports() {
   const enabled = process.env.ENABLE_REGIONAL_FIELD_SALES_IMPORT === 'true'
     || DATA_DIR === '/app/data'
@@ -16129,6 +16167,7 @@ applySantaMonicaFieldSalesProspectImport();
 applyLosAngelesChineseServiceShopImport();
 applyLasVegasFieldSalesProspectImport();
 applyRegionalFieldSalesProspectImports();
+applyMexicoCityStorefrontPhotos();
 expireInternalMessageVideos();
 cleanupStaleMediaUploadParts();
 let privateChatModule;
