@@ -1,5 +1,5 @@
 {
-  "version": "mexico-city-storefront-photos-v2",
+  "version": "mexico-city-storefront-photos-v3",
   "photos": [
     {"id":"MX001","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb46dGlD9i-ToGRhKoaYNI17IC9QuZn5AHs_0-jpNtfyTTyqBqc8P1sURRhgj3HqQKK762Uj75kwOC5byC_YWwPZZT1pxnYagURjWnIboJZO7rlL7E7QnbFV0IvlM5pLBMXtw9Jn_NjpkHwb=w203-h114-k-no","description":"Google Maps 门牌639入口照片；拍摄时间待核实"},
     {"id":"MX002","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb7TxVYJqFcPmm5sUG6ZwbAgfevevvqTjHGPQb4qesqWpYZTXOCbUZNlAGT9axzGguR18QyUW3pNt7xPxR52wx9TnBxN-UFs2rjwTW7Fq9-8NEOJ0L96wQ8umb539gFoKMtbI7m9=w390-h326-n-k-no","description":"Google Maps 外观资料，2018年3月；现状待核实"},
@@ -15,6 +15,7 @@
     {"id":"MX017","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb7cZ5YP_rE-1oKyFSdodMuVbz_3yKp1PR_-63bDAnTfykZxGl69Pi-HHUM2e-MuoXpuPczx8sMNeXTyOioN4nsC8JZrRZSwqf-VF0a9y9tr5QKl_mBDdGiB30994UwOKYcKw-HbOFseBcI=w203-h114-k-no","description":"Google Maps XPEL 招牌及车间入口，Av. Revolución 753"},
     {"id":"MX031","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb4zFny97hhz9e7f7Yx9hujg5IqcF1-7aTNkRjeI0XnU5WJhLXCaYfqp1hn2KEix-aAymMzW5LfRCBOMFQEWO1z_WybN7F6qAcVHjCagXgLCOVp_ENmsdZAXunAOtyRkOtEXix2ffi4Mr8_S=w203-h270-k-no","description":"Google Maps 商家外观分类，BLACK CAR DETAIL CENTER 招牌及入口，2026年10月，Mariano Escobedo 43A"},
     {"id":"MX026","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb6L4H8DmI9_ON1T03sT24uB0_JBQOTkDRHmjVX6_rkFRPRVnIZJgulYoUeohoOxR0-ZUe9j_gvwZgvAq3Y0F2pBeLAV6eKjde2F0xC6daN-mq782WKsbnor_yOAuuAAFf-EMb_gpA=w203-h152-k-no","description":"Google Maps 商家档案招牌局部，Calle 16-A 47；完整门面待核实"},
-    {"id":"MX013","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb6kaAlWYP6v78oj_c7OhUnziKRRiNk9r-MZU7Wm6lioByA1kDuX6exylubuwlZgKw7rVTcLDSyuZg8wHREvz19Cm4PDMF52ngBp7x9EUaLTvoYiwL4m5rSkXtsd1WlFw9lJiYQH=w203-h152-k-no","description":"Google Maps 商家档案临街招牌及入口参考；Prol. 5 de Mayo 与 Ciudad Madero 路口"}
+    {"id":"MX013","url":"https://lh3.googleusercontent.com/gps-cs-s/ALf8eb6kaAlWYP6v78oj_c7OhUnziKRRiNk9r-MZU7Wm6lioByA1kDuX6exylubuwlZgKw7rVTcLDSyuZg8wHREvz19Cm4PDMF52ngBp7x9EUaLTvoYiwL4m5rSkXtsd1WlFw9lJiYQH=w203-h152-k-no","description":"Google Maps 商家档案临街招牌及入口参考；Prol. 5 de Mayo 与 Ciudad Madero 路口"},
+    {"id":"MX015","url":"https://pbs.twimg.com/ext_tw_video_thumb/1692589098848948225/pu/img/GIZgHIGOPhIg7OAT.jpg","description":"Hangar-1 官方社交账号公开视频封面，门头招牌及电话与官网吻合；来源 https://x.com/_Hangar1，现状待核实"}
   ]
 }
