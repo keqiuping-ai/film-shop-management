@@ -20,31 +20,55 @@
     const text = [row.need,...(row.conversationMessages||[]).filter(m=>m.direction==='inbound'||m.speaker==='customer').map(m=>m.text)].join('\n');
     return /防侵入膜|住宅安全膜|防砸膜|防盗膜|\b(?:security|safety) (?:window |glass )?film\b|\b(?:home|residential|ground[- ]floor) (?:window|glass)|patio doors?|forced entry|quote for my home|can i also reduce heat from the sun/i.test(text);
   }
+  const zone='America/Los_Angeles';
+  const calendar=new Intl.DateTimeFormat('sv-SE',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'});
+  const clock=new Intl.DateTimeFormat('en-GB',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  function stamp(value) {
+    if (!value) return NaN;
+    const str=String(value);
+    if (/^[0-9]{10,13}$/.test(str)) return Number(str)*(str.length===10?1000:1);
+    return Date.parse(str);
+  }
+  function day(value) {
+    if (!Number.isFinite(stamp(value))) return '';
+    return /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) ? value : calendar.format(stamp(value));
+  }
+  function displayTime(r) {
+    const date=day(r.updated);
+    if (!date) return '时间未知';
+    const hour=date===r.updated?'':' '+clock.format(stamp(r.updated))+' PT';
+    return (r.site?'最新消息':r.fallback?'记录日期':'客户来信')+' · '+date+hour;
+  }
+  function recent(r,today) {
+    const diff=(Date.parse(today)-Date.parse(day(r.updated)))/86400000;
+    return diff>=0 && diff<14;
+  }
   function leads(a) {
     const web=a.site ? (window.WebsiteStaff?.securityRows?.() || []).map(r=>({...r,channel:'网站',site:true})) : [];
     const social=a.social ? window.allCustomerCenterRows().filter(matches).map(r=>{
       const ms=(r.conversationMessages||[]).filter(m=>m.direction==='inbound'||m.speaker==='customer');
-      return {id:r.id,collection:r._collection,name:r.customer || '客户',channel:(r.source||'客户中心')+(findAds(r)?' · '+findAds(r):''),updated:ms.at(-1)?.timestamp||r.sourceUpdatedAt||r.date,unread:r.newCustomer?1:0,preview:ms.at(-1)?.text||r.need};
+      const latest=ms.filter(m=>Number.isFinite(stamp(m.timestamp))).sort((x,y)=>stamp(y.timestamp)-stamp(x.timestamp))[0];
+      return {id:r.id,collection:r._collection,name:r.customer || '客户',channel:(r.source||'客户中心')+(findAds(r)?' · '+findAds(r):''),updated:latest?.timestamp||r.date||r.sourceUpdatedAt,fallback:!latest,unread:r.newCustomer?1:0,preview:latest?.text||ms.at(-1)?.text||r.need};
     }) : [];
-    return web.concat(social).sort((x,y)=>Number(!!y.unread)-Number(!!x.unread)||(Date.parse(y.updated)||0)-(Date.parse(x.updated)||0));
+    return web.concat(social).sort((x,y)=>Number(!!y.unread)-Number(!!x.unread)||(stamp(y.updated)||0)-(stamp(x.updated)||0));
   }
   const make=(tag,text,cls='')=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e};
   let pendingLink = location.hash === '#security-inbox';
-  let panel, owner, signature, filter='全部';
+  let panel, owner, signature, period='近14天', filter='全部';
   function close(){panel?.remove();panel=null;signature=null}
   function show(a,items) {
     if (!panel || owner!==a.id) return;
-    const key=JSON.stringify([items,filter,a.site,a.social]);
+    const today=day(Date.now());
+    const key=JSON.stringify([today,items,period,filter,a.site,a.social]);
     if(signature===key)return;
     signature=key;
     const list=panel.querySelector('.qs-list');
     list.replaceChildren();
-    const visible=items.filter(r=>filter==='全部'||(filter==='网站'&&r.site)||(filter==='客户中心'&&!r.site)||(filter==='未读'&&r.unread));
+    const visible=items.filter(r=>(period==='全部日期'||(recent(r,today)?period==='近14天':period==='历史'))&&(filter==='全部'||(filter==='网站'&&r.site)||(filter==='客户中心'&&!r.site)||(filter==='未读'&&r.unread)));
     for(const r of visible){
       const btn=make('button','','qs-row');
-      const time=new Date(r.updated);
       const head=make('div','');
-      head.append(make('strong',(r.unread?'● ':'')+r.name),make('small',Number.isFinite(time.getTime())?time.toLocaleString('zh-CN',{timeZone:'America/Los_Angeles',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):''));
+      head.append(make('strong',(r.unread?'● ':'')+r.name),make('small',displayTime(r)));
       btn.append(head,make('small',r.channel),make('p',r.preview||'查看会话'));
       btn.onclick=()=>{
         const now=access();
@@ -55,12 +79,12 @@
       };
       list.append(btn);
     }
-    if(!visible.length)list.append(make('p','此分类暂无已同步的咨询。Meta 原始私信可从上方入口查看。','qs-empty'));
-    panel.querySelectorAll('[data-qs]').forEach(b=>b.setAttribute('aria-pressed',String(filter===b.textContent)));
+    if(!visible.length)list.append(make('p',period==='近14天'?'此分类近14天暂无已同步的咨询。可在「历史」查看早期或时间未知的记录。':'此分类暂无已同步的咨询。Meta 原始私信可从上方入口查看。','qs-empty'));
+    panel.querySelectorAll('[data-qs]').forEach(b=>b.setAttribute('aria-pressed',String(filter===b.textContent||period===b.textContent)));
   }
   function open(){
     const a=access();if(!a)return;
-    close();owner=a.id;filter='全部';
+    close();owner=a.id;period='近14天';filter='全部';
     panel=make('dialog','','qs-desk');
     panel.innerHTML=`<style>
     .qs-desk{padding:0;border:0;border-radius:18px;background:#eff5f4;width:min(880px,95vw);max-height:90vh;color:#153631;font:15px/1.5 system-ui;margin:auto}
@@ -69,9 +93,9 @@
     .qs-desk .qs-close{float:right;font-size:16px}.qs-desk .qs-links,.qs-desk .qs-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
     .qs-desk .qs-links a:first-child{background:#baf4dc}.qs-desk .qs-tabs{padding:0 20px}.qs-desk [aria-pressed=true]{background:#086657;color:white}
     .qs-desk .qs-list{margin:14px 20px;max-height:45vh;overflow:auto}.qs-desk .qs-row{display:block;width:100%;text-align:left;margin:0 0 7px;border:1px solid #d1e3df;padding:15px}
-    .qs-desk .qs-row:hover{border-color:#188573}.qs-row div{display:flex;justify-content:space-between}.qs-desk .qs-row small{color:#54736c}.qs-desk .qs-row p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:5px 0 0;color:#294540}
+    .qs-desk .qs-row:hover{border-color:#188573}.qs-row div{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px}.qs-desk .qs-row small{color:#54736c}.qs-desk .qs-row p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:5px 0 0;color:#294540}
     .qs-desk .qs-help,.qs-desk .qs-empty{margin:18px 22px;color:#46675e;font-size:14px}
-    </style><div class="qs-head"><button class="qs-close">关闭</button><b>住宅防侵入膜</b><div>拉斯维加斯 · 咨询与跟进</div><div class="qs-links"></div></div><div class="qs-tabs"></div><div class="qs-list"></div><p class="qs-help">网站咨询与客户中心分别回复。系统按广告编号和客户用语筛选已同步记录，请核对需求。客户备注可加 #住宅膜 手动归类。</p>`;
+    </style><div class="qs-head"><button class="qs-close">关闭</button><b>住宅防侵入膜</b><div>拉斯维加斯当地时间（PT） · 近14天含今天</div><div class="qs-links"></div></div><div class="qs-tabs qs-period"></div><div class="qs-tabs qs-source"></div><div class="qs-list"></div><p class="qs-help">「历史」含时间未知的记录。系统按广告编号和客户用语筛选已同步记录，请核对需求。客户备注可加 #住宅膜 手动归类。</p>`;
     panel.querySelector('.qs-close').onclick=close;
     panel.oncancel=close;
     const links=panel.querySelector('.qs-links');
@@ -79,8 +103,11 @@
     link('打开客户咨询页 ↗',website);
     if(a.site){const b=make('button','网站专属收件箱');b.onclick=()=>{close();window.WebsiteStaff.open('',true)};links.append(b)}
     if(a.social)link('Meta 原始私信 ↗',meta);
+    for(const label of ['近14天','历史','全部日期']){
+      const b=make('button',label);b.dataset.qs=label;b.onclick=()=>{period=label;sync()};panel.querySelector('.qs-period').append(b)
+    }
     for(const label of ['全部','未读',...(a.site?['网站']:[]),...(a.social?['客户中心']:[])]){
-      const b=make('button',label);b.dataset.qs=label;b.onclick=()=>{filter=label;sync()};panel.querySelector('.qs-tabs').append(b)
+      const b=make('button',label);b.dataset.qs=label;b.onclick=()=>{filter=label;sync()};panel.querySelector('.qs-source').append(b)
     }
     document.body.append(panel);panel.showModal();show(a,leads(a));
   }
