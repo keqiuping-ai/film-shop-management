@@ -2,6 +2,9 @@
   let rows = [],
     active = "",
     loading = false;
+  let residential = false;
+  const isSecurity = row => row.desk === "security";
+  const visibleRows = () => rows.filter(row => isSecurity(row) === residential);
   let accountId = "";
   let observedGuestIds = null;
   let savingReads = false;
@@ -195,7 +198,8 @@
     }
   }
   function badge() {
-    const n = rows.reduce((sum, r) => sum + unread(r), 0);
+    window.QuadSecurity?.sync();
+    const n = rows.filter(row => !isSecurity(row)).reduce((sum, r) => sum + unread(r), 0);
     document
       .querySelectorAll("[data-website-count]")
       .forEach((e) => (e.textContent = n || ""));
@@ -212,11 +216,11 @@
   function draw() {
     const panel = document.getElementById("websiteStaffPanel");
     if (!panel) return;
-    const r = rows.find((row) => row.id === active);
+    const r = visibleRows().find((row) => row.id === active);
     if (r && document.visibilityState === "visible") markRead(r);
     const list = panel.querySelector("[data-list]");
     list.innerHTML =
-      rows
+      visibleRows()
         .map(
           (r) =>
             `<button data-id="${esc(r.id)}" style="display:block;width:100%;padding:12px;text-align:left;background:${active === r.id ? "#e4f4f6" : "white"};border:1px solid #dae3e6;color:#17212b">${esc(r.name)} ${unread(r) ? "<b>● " + unread(r) + "</b>" : ""}<small style="display:block">${esc(r.messages.at(-1)?.text.slice(0, 65))}</small></button>`,
@@ -287,8 +291,8 @@
           if (message.role === "guest") observedGuestIds.add(message.id);
         }
       }
-      if (!rows.some((row) => row.id === active)) {
-        active = (rows.find((row) => unread(row)) || rows[0])?.id || "";
+      if (!visibleRows().some((row) => row.id === active)) {
+        active = (visibleRows().find((row) => unread(row)) || visibleRows()[0])?.id || "";
         syncSelectedDraft(document.getElementById("websiteStaffPanel"));
       }
       badge();
@@ -314,7 +318,7 @@
         }
         notice.dataset.conversationId = fresh.id;
         notice.dataset.messageId = freshMessage.id;
-        notice.textContent = "新的网站客户留言：" + fresh.name + " · 点击回复";
+        notice.textContent = (isSecurity(fresh) ? "住宅防侵入膜新咨询：" : "新的网站客户留言：") + fresh.name + " · 点击回复";
       }
     } catch (e) {
       const status = document.querySelector("#websiteStaffPanel [data-status]");
@@ -328,23 +332,27 @@
     panel.querySelector("[data-text]").value = drafts.get(active) || "";
     panel.querySelector("[data-email-form]").hidden = true;
   }
-  function open(conversationId = "") {
+  function open(conversationId = "", security = false) {
     if (!canAccess() || document.getElementById("websiteStaffPanel")) return;
     document.getElementById("websiteStaffNotice")?.remove();
     document.getElementById("websiteStaffLaunch").style.background = "#e4f4f6";
     launch.title = "";
+    const targetRow = rows.find(row => row.id === conversationId);
+    residential = targetRow ? isSecurity(targetRow) : security;
+    const choices = visibleRows();
     active =
       (
-        rows.find((r) => r.id === conversationId) ||
-        rows.find((r) => unread(r)) ||
-        rows.find((r) => r.id === active) ||
-        rows[0]
+        targetRow ||
+        choices.find((r) => unread(r)) ||
+        choices.find((r) => r.id === active) ||
+        choices[0]
       )?.id || "";
     const p = document.createElement("section");
     p.id = "websiteStaffPanel";
     p.style =
       "position:fixed;inset:5vh 3vw;z-index:10020;background:#f7fafb;color:#17212b;border:1px solid #cddde2;border-radius:14px;padding:18px;box-shadow:0 5px 30px #0005;display:flex;flex-direction:column;font:16px system-ui";
     p.innerHTML = `<header style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px"><strong>网站客户留言</strong><button class="btn" type="button" data-manage-access hidden>管理接收权限</button></div><button class="btn" data-close>关闭 ×</button></header><div class="website-staff-layout"><div data-list class="website-staff-list"></div><div class="website-staff-conversation"><div class="website-customer-head"><b data-title style="overflow-wrap:anywhere"></b><div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px"><button class="btn website-email-toggle" type="button" data-email-toggle hidden>✉️ 发邮件</button><button class="btn danger" type="button" data-delete hidden>删除会话</button></div></div><form data-email-form class="website-email-form" hidden><div><strong>直接发送邮件</strong><small>收件人：<span data-email-to></span></small></div><label>主题<input data-email-subject maxlength="200" required placeholder="请输入邮件主题"></label><label>正文<textarea data-email-text maxlength="8000" required rows="5" placeholder="请输入邮件正文…"></textarea></label><div class="website-email-actions"><span data-email-status role="status"></span><button class="btn" type="button" data-email-cancel>取消</button><button class="btn primary" type="submit" data-email-send>发送邮件</button></div></form><div data-history class="website-staff-history" aria-live="polite"></div><form data-form class="website-staff-form"><div data-translation-preview class="website-reply-translation" hidden></div><div class="website-staff-translate-row"><button class="btn" type="button" data-translate-reply>🌐 中英AI翻译</button><span data-status role="status"></span></div><textarea data-text maxlength="4000" required rows="3" placeholder="可以先输入中文，翻译成英文后再发送…"></textarea><div data-language-warning class="website-language-warning" role="alert" hidden></div><button class="btn primary" data-send type="submit">发送回复</button></form></div></div>`;
+    if (residential) p.querySelector("header strong").textContent = "住宅防侵入膜 · 网站咨询";
     document.body.append(p);
     p.querySelector("[data-close]").onclick = () => p.remove();
     const manageAccess = p.querySelector("[data-manage-access]");
@@ -423,7 +431,7 @@
         replyTranslations.delete(row.id);
         for (const message of row.messages) incomingTranslations.delete(message.id);
         if (active === row.id) {
-          active = rows[0]?.id || "";
+          active = visibleRows()[0]?.id || "";
           syncSelectedDraft(document.getElementById("websiteStaffPanel"));
         }
       } catch (error) {
@@ -539,7 +547,10 @@
     replyTranslations.clear();
     badge();
   }
-  window.WebsiteStaff = { open, updateAccess };
+  window.WebsiteStaff = { open, updateAccess,
+    securityRows: () => canAccess() && currentUser()?.id === accountId
+      ? rows.filter(isSecurity).map(r => ({id:r.id,name:r.name,unread:unread(r),preview:r.messages.at(-1)?.text,updated:r.updatedAt})) : []
+  };
   updateAccess();
   setInterval(() => {
     updateAccess();

@@ -6995,6 +6995,11 @@ async function processMetaMessagingPayload(db, payload, config) {
         localAttachments = await downloadMetaInboundAttachments(message, config, config.publicBaseUrl, target.accessToken || config.pageAccessToken);
       }
       if (appendMetaMessengerMessage(match.item, { ...message, localAttachments }, recipientId || pageId, psid, 'inbound', match.item.customer || 'Meta Customer', platform)) {
+        const referral = event.referral || event.postback?.referral || message.referral;
+        const securityAd = String(referral?.ad_id || '');
+        if (['120251552997240061','120251553048500061','120251561342660061'].includes(securityAd)) {
+          match.item.homeSecurityAd = securityAd;
+        }
         creditCustomerAiExperienceReply(db, match.item, (match.item.conversationMessages || []).at(-1));
         enrichCustomerIdentity(db, match.item);
         customerNurtureMarkInbound(db, match.collection, match.item, text, new Date().toISOString(), 'meta');

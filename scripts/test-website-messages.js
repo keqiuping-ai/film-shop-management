@@ -297,3 +297,34 @@ test("guest isolation, delegated inbox access, owner-only deletion, and retry de
   assert.equal(after.readThroughMessageId, latestGuestId);
   assert.notEqual(nextMessage.body.messages.at(-1).id, after.readThroughMessageId);
 });
+
+test("residential and general guest threads cannot read or append across desks", async () => {
+  let db = { users: [] };
+  const route = create({
+    readDb: () => db,
+    writeDb: value => { db = value; },
+    readBody: async req => req.body,
+    send: (res, status, body) => Object.assign(res, {status, body}),
+    notifyDataChanged: () => {},
+  });
+  async function call(path, token, method) {
+    const res = {};
+    await route({
+      headers: {"x-website-chat-token": token}, method,
+      socket: {remoteAddress: "test"},
+      body: {name: "Test", contact: "user@example.test", text: "Quote"},
+    }, res, new URL(path, "http://test"), null);
+    return res;
+  }
+  const regular = "/api/website-chat";
+  const security = regular + "?desk=security";
+  for (const [path, other] of [[regular, security], [security, regular]]) {
+    const {body, status} = await call(path, "", "POST");
+    assert.equal(status, 200);
+    assert.ok(body.token);
+    for (const method of ["GET", "POST"]) {
+      assert.equal((await call(other, body.token, method)).status, 404);
+    }
+    assert.equal((await call(path, body.token, "GET")).body.messages.length, 1);
+  }
+});
