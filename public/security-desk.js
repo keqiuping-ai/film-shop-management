@@ -134,7 +134,7 @@
     show(a,items);
     if (pendingLink && grid) { pendingLink=false; open(); }
   }
-  window.QuadSecurity={open,sync};
+  window.QuadSecurity={open,sync,original};
   const view=document.getElementById('view');
   if(view)new MutationObserver(sync).observe(view,{childList:true});
   setInterval(sync,5000);

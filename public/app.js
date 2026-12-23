@@ -8175,6 +8175,23 @@ function yelpInitialRequestMessage(item, structured = []) {
   };
 }
 
+// Imports serialize the same chat into chatContext. Keep genuinely distinct legacy history.
+function isStructuredChatSnapshot(item) {
+  const compact = value => cleanConversationText(value).replace(/\s+/g, ' ').trim();
+  let rest = compact(item.chatContext).replace(/--- [^-]{1,60} 自动导入更新 ---/g,'').trim();
+  if (!/^(客户|我们|系统)(\(| |:)/.test(rest)) return false;
+  const entries = (item.conversationMessages || []).map(m => {
+    const label = m.speaker==='shop'?'我们':m.speaker==='system'?'系统':'客户';
+    return compact(label+(m.speakerName?'('+m.speakerName+')':'')+(m.timestamp?' '+m.timestamp:'')+': '+m.text);
+  }).sort((a,b)=>b.length-a.length);
+  while (rest) {
+    const entry = entries.find(value => rest.startsWith(value));
+    if (!entry) return false;
+    rest = rest.slice(entry.length).trim();
+  }
+  return true;
+}
+
 function prospectConversationSegments(input) {
   const item = typeof input === 'object' && input ? input : null;
   if (item) {
@@ -8186,7 +8203,7 @@ function prospectConversationSegments(input) {
       // of messages), not an additional message stream. Rendering it beside the
       // structured events creates fake alternating speakers and, because snapshot
       // rows have no source timestamp, incorrectly places them after the latest chat.
-      if (item.chatContext && !hasMaterializedLegacy && !isYelpConversation) {
+      if (item.chatContext && !hasMaterializedLegacy && !isYelpConversation && !isStructuredChatSnapshot(item)) {
         const legacyTimestamp = item.sourceCreatedAt || (item.date ? `${item.date}T00:00:00` : '');
         const legacy = prospectConversationSegments(item.chatContext).map((message, index) => {
           const leadForm = prospectIsYelpLeadFormMessage(
@@ -9092,7 +9109,7 @@ async function translateCustomerMessages(collection, item, segments, workspace) 
   for (let index = segments.length - 1; index >= 0; index -= 1) {
     if (workspace.dataset.conversationKey !== conversationKey) return;
     const segment = segments[index];
-    if (!customerTranslationEligible(segment)) continue;
+    if (!segment || !customerTranslationEligible(segment)) continue;
     const key = JSON.stringify([collection, item.id, segment.text]);
     let state = customerTranslationState.get(key);
     const cached = Object.values(item.customerMessageTranslations || {}).find(row => row.sourceText === segment.text);
@@ -9104,7 +9121,10 @@ async function translateCustomerMessages(collection, item, segments, workspace) 
       if (customerTranslationState.size > 1000) customerTranslationState.delete(customerTranslationState.keys().next().value);
     }
     if (state.pending) {
-      try { state.text = (await state.pending).translation?.text || ''; }
+      try {
+        state.text = (await state.pending).translation?.text?.trim() || '';
+        if (!state.text) throw new Error('Translation unavailable');
+      }
       catch (error) { state.error = true; state.at = Date.now(); }
       delete state.pending;
     }
@@ -9114,9 +9134,23 @@ async function translateCustomerMessages(collection, item, segments, workspace) 
     if (!node || node.closest('article').querySelector('.prospect-chat-text')?.textContent !== segment.text) continue;
     const chat = workspace.querySelector('.prospect-workspace-chat');
     const follow = chat && chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
-    if (state.text) node.querySelector('small').textContent = state.text;
-    else if (state.error) node.querySelector('small').textContent = '翻译暂不可用，稍后打开会重试';
-    else node.hidden = true;
+    const output = node.querySelector('small');
+    if (state.text) output.textContent = state.text;
+    else if (state.error) {
+      output.textContent = '翻译暂不可用 ';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = '重新翻译';
+      retry.onclick = async () => {
+        if (workspace.dataset.conversationKey !== conversationKey) return;
+        output.textContent = '翻译中…';
+        if (customerTranslationState.get(key)?.error) customerTranslationState.delete(key);
+        const single = [];
+        single[index] = segment;
+        await translateCustomerMessages(collection, item, single, workspace);
+      };
+      output.append(retry);
+    }
     if (follow) chat.scrollTop = chat.scrollHeight;
   }
 }
@@ -9178,7 +9212,7 @@ function renderProspectWorkspace() {
       </div>
     </header>
     <div class="prospect-workspace-body">
-      <aside class="prospect-workspace-sidebar">
+      <div class="prospect-workspace-sidebar" role="complementary">
         <h3>${lang === 'zh' ? '客户资料' : 'Customer details'}</h3>
         ${field(t('date'), `<input id="workspaceDate" type="date" value="${escapeHtml(item.date || '')}" ${hasPerm('prospectsEdit') ? '' : 'disabled'}>`)}
         ${field(t('source'), select('workspaceSource', item.source || 'Yelp', sources))}
@@ -9209,7 +9243,7 @@ function renderProspectWorkspace() {
           ${field(lang === 'zh' ? '跟进原因' : 'Reason', `<textarea id="workspaceFollowUpReason" placeholder="${lang === 'zh' ? '例如：客户说 8 月中旬车辆回来，请准时联系' : 'Example: Customer expects the vehicle back in mid-August'}" ${hasPerm('prospectsEdit') ? '' : 'disabled'}>${escapeHtml(item.followUpReason || '')}</textarea>`)}
         </div>
         ${hasPerm('prospectsEdit') ? `<div class="prospect-sidebar-actions"><button type="button" class="btn" onclick="cancelProspectWorkspaceChanges()">${lang === 'zh' ? '取消修改' : 'Cancel'}</button><button id="workspaceSaveDetailsButton" class="btn primary prospect-sidebar-save" onclick="saveProspectWorkspaceDetails()">${lang === 'zh' ? '保存客户资料' : 'Save customer details'}</button></div>` : ''}
-      </aside>
+      </div>
       <section class="prospect-workspace-conversation">
         ${item.branchConflict && suggestedBranch ? `<div class="customer-branch-conflict"><strong>${lang === 'zh' ? '发现新的客户城市' : 'New customer city detected'}</strong><span>${escapeHtml(item.city || '')} ${lang === 'zh' ? `更符合“${suggestedBranch.name}”。系统已按客户最新明确位置更新，请保存客户资料确认。` : `matches ${suggestedBranch.name}. The latest explicit location has been applied; save to confirm.`}</span></div>` : ''}
         <main class="prospect-workspace-chat">
@@ -9279,6 +9313,29 @@ function renderProspectWorkspace() {
     workspace.querySelector('.prospect-sidebar-actions')?.remove();
     workspace.querySelector('.prospect-workspace-composer')?.remove();
     workspace.querySelectorAll('.prospect-message-delete').forEach(control => control.remove());
+  }
+  if (window.QuadSecurityRouting?.matches(item)) {
+    const vehicle = workspace.querySelector('#workspaceVehicle');
+    if (vehicle && !vehicle.value) vehicle.closest('label').style.display = 'none';
+    const need = workspace.querySelector('#workspaceNeed');
+    need.closest('label').querySelector('span').textContent = lang === 'zh' ? '住宅安全防入侵膜 · 客户需求' : 'Home security film needs';
+    workspace.querySelector('#workspaceCallNote').placeholder = lang === 'zh' ? '记录玻璃尺寸、窗户数量、测量安排和报价' : 'Pane sizes, count, measurement visit and quote';
+    workspace.querySelector('#workspaceFollowUpReason').placeholder = lang === 'zh' ? '例如：确认客户方便上门测量的时间' : 'Confirm a time to measure the windows';
+  }
+  if (!canReplyYelp && !canReplySms && !canReplyMeta && !prospectWorkspaceReadOnly) {
+    const footer = workspace.querySelector('.prospect-workspace-composer');
+    footer.replaceChildren();
+    footer.className = 'prospect-external-reply';
+    const original = window.QuadSecurity?.original?.(item);
+    if (original) {
+      const link = document.createElement('a');
+      link.className = 'btn primary';
+      link.href = original;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = (lang === 'zh'?'打开原始对话回复 · ':'Reply in ') + (original.includes('IG_MESSAGE')?'Instagram':'Messenger');
+      footer.append(link);
+    } else footer.textContent = lang === 'zh'?'暂无可用回复渠道，请核对客户联系方式。':'No reply channel available. Check contact details.';
   }
   restoreProspectWorkspaceDraft();
   void translateCustomerMessages(collection, item, segments, workspace);
@@ -10231,6 +10288,7 @@ async function saveProspectWorkspaceDetails() {
 }
 
 function updateProspectReplyChannel() {
+  if (!document.getElementById('prospectReplyChannel')) return;
   const { item } = activeCustomerWorkspaceItem();
   const requiredChannel = requiredProspectReplyChannel(item);
   const select = document.getElementById('prospectReplyChannel');
