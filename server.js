@@ -4717,6 +4717,7 @@ function addCustomerAiAutoReplyLog(db, entry) {
   }].slice(-500);
 }
 
+const securityRouting = require('./public/security-routing');
 function savedMetaPageAccessToken(db) {
   return String(process.env.META_PAGE_ACCESS_TOKEN || process.env.FACEBOOK_PAGE_ACCESS_TOKEN || decryptSecret(db?.settings?.metaPageAccessTokenEncrypted) || '').trim();
 }
@@ -4771,8 +4772,11 @@ async function createCustomerAiReplyDraft(db, row, requestedChannel = '') {
   const knowledgeEntries = relevantCustomerAiKnowledge(db, row.item, branch);
   const experiences = relevantCustomerAiExperiences(db, row.item, branch);
   const playbook = applicableCustomerAiPlaybook(db, task);
-  const mediaPolicy = customerAiMediaPolicy(db, playbook);
-  const prompt = customerAiReplyPrompt(task, requestedChannel, knowledgeEntries, branch, playbook, experiences, mediaPolicy);
+  const homeFilm = securityRouting.matches(row.item);
+  const mediaPolicy = customerAiMediaPolicy(db, homeFilm ? [] : playbook);
+  const prompt = homeFilm
+    ? customerAiReplyPrompt(task, requestedChannel, [], branch, [], [], mediaPolicy) + '\nHome Security Window Film only. Answer the residential window question. Never mention decals, vehicle tint or their pricing. No guaranteed prevention. Ask for ZIP, pane count and a photo if needed.'
+    : customerAiReplyPrompt(task, requestedChannel, knowledgeEntries, branch, playbook, experiences, mediaPolicy);
   const startedAt = Date.now();
   const completion = await fetchCustomerAiCompletion(db, {
     feature: 'customer-reply-draft',
@@ -6995,9 +6999,8 @@ async function processMetaMessagingPayload(db, payload, config) {
         localAttachments = await downloadMetaInboundAttachments(message, config, config.publicBaseUrl, target.accessToken || config.pageAccessToken);
       }
       if (appendMetaMessengerMessage(match.item, { ...message, localAttachments }, recipientId || pageId, psid, 'inbound', match.item.customer || 'Meta Customer', platform)) {
-        const referral = event.referral || event.postback?.referral || message.referral;
-        const securityAd = String(referral?.ad_id || '');
-        if (['120251552997240061','120251553048500061','120251561342660061'].includes(securityAd)) {
+        const securityAd = securityRouting.adId(event);
+        if (securityAd) {
           match.item.homeSecurityAd = securityAd;
         }
         creditCustomerAiExperienceReply(db, match.item, (match.item.conversationMessages || []).at(-1));
@@ -7101,7 +7104,7 @@ async function processMetaLeadPayload(db, payload, config, followups) {
   const items = [];
   const trusted = petLeadWorker && config.appSecret && payload.object === 'page';
   for (const change of changes.slice(0, 50)) {
-    const targeted = trusted && change.entryPage === petLeadSettings.page &&
+    const targeted = trusted && !securityRouting.adId({referral:change}) && change.entryPage === petLeadSettings.page &&
       change.page_id === petLeadSettings.page && change.form_id === petLeadSettings.form;
     const lead = await fetchMetaLeadDetail(String(change.leadgen_id), config, targeted ? petLeadSettings.page : '');
     if (targeted) followups.push({ lead, change, index: items.length });
@@ -8077,6 +8080,8 @@ async function processCustomerAiAutoReplies() {
     const rows = customerServiceTaskRows(db, 'reply').slice(0, 20);
     let changed = false;
     for (const { collection, item } of rows) {
+      // Home inquiries are handled by the dedicated team, never the general auto-responder.
+      if (securityRouting.matches(item)) continue;
       const inbound = customerAiAutoReplyLatestInbound(item);
       if (!inbound) continue;
       const channel = String(inbound.channel || '').toLowerCase();
@@ -14477,6 +14482,11 @@ async function api(req, res) {
       if (Array.isArray(body)) body = body.map(item => ({ ...item, source: user.importPlatform }));
       else if (Array.isArray(body?.items)) body = { ...body, source: user.importPlatform, items: body.items.map(item => ({ ...item, source: user.importPlatform })) };
       else if (body && typeof body === 'object') body = { ...body, source: user.importPlatform };
+    }
+    if (user.importPlatform === 'Meta / Facebook') {
+      for (const item of prospectImportRows(body)) {
+        if (item?.metaPlatform === 'instagram' && /^meta-inbox:IG_MESSAGE:[0-9]+$/.test(item.externalId)) item.source = 'Meta / Instagram';
+      }
     }
     const result = importCustomerConversations(db, user, body);
     if (result.warnings?.length) {

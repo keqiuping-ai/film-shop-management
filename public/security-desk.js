@@ -1,6 +1,5 @@
 (() => {
   'use strict';
-  const ads = new Map([['120251552997240061','A'],['120251553048500061','B'],['120251561342660061','C']]);
   const website = 'https://quadfilmus.com/security/';
   const meta = 'https://business.facebook.com/latest/inbox?business_id=1984614302050888&asset_id=475145269022890';
   const access = () => {
@@ -10,15 +9,13 @@
     const social = window.hasPerm?.('prospectsView');
     return site || social ? {id:user.id,site,social} : null;
   };
-  const findAds = row => {
-    const event=row.rawPayload?.firstMessagingEvent;
-    return ads.get(String(row.homeSecurityAd || event?.referral?.ad_id || event?.postback?.referral?.ad_id || event?.message?.referral?.ad_id || ''));
-  };
-  function matches(row) {
-    if (row.status==='无效') return false;
-    if (findAds(row) || /#住宅膜|#HomeSecurity\b/i.test(row.note||'')) return true;
-    const text = [row.need,...(row.conversationMessages||[]).filter(m=>m.direction==='inbound'||m.speaker==='customer').map(m=>m.text)].join('\n');
-    return /防侵入膜|住宅安全膜|防砸膜|防盗膜|\b(?:security|safety) (?:window |glass )?film\b|\b(?:home|residential|ground[- ]floor) (?:window|glass)|patio doors?|forced entry|quote for my home|can i also reduce heat from the sun/i.test(text);
+  const {matches,findAds}=window.QuadSecurityRouting;
+  function original(row){
+    try{
+      const u=new URL(row.profileUrl);
+      if(u.origin=== 'https://business.facebook.com' && u.pathname.startsWith('/latest/inbox/') && u.searchParams.get('asset_id')==='475145269022890' && /^\d+$/.test(u.searchParams.get('selected_item_id')))return u.href;
+    }catch{}
+    return '';
   }
   const zone='America/Los_Angeles';
   const calendar=new Intl.DateTimeFormat('sv-SE',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'});
@@ -45,10 +42,10 @@
   }
   function leads(a) {
     const web=a.site ? (window.WebsiteStaff?.securityRows?.() || []).map(r=>({...r,channel:'网站',site:true})) : [];
-    const social=a.social ? window.allCustomerCenterRows().filter(matches).map(r=>{
+    const social=a.social ? window.allCustomerCenterRows().filter(r=>r.status!=='无效'&&matches(r)).map(r=>{
       const ms=(r.conversationMessages||[]).filter(m=>m.direction==='inbound'||m.speaker==='customer');
       const latest=ms.filter(m=>Number.isFinite(stamp(m.timestamp))).sort((x,y)=>stamp(y.timestamp)-stamp(x.timestamp))[0];
-      return {id:r.id,collection:r._collection,name:r.customer || '客户',channel:(r.source||'客户中心')+(findAds(r)?' · '+findAds(r):''),updated:latest?.timestamp||r.date||r.sourceUpdatedAt,fallback:!latest,unread:r.newCustomer?1:0,preview:latest?.text||ms.at(-1)?.text||r.need};
+      return {id:r.id,collection:r._collection,original:original(r),name:r.customer || '客户',channel:(original(r)?(original(r).includes('IG_MESSAGE')?'Instagram':'Messenger'):(r.source||'客户中心'))+(findAds(r)?' · '+findAds(r):''),updated:latest?.timestamp||r.date||r.sourceUpdatedAt,fallback:!latest,unread:r.newCustomer?1:0,preview:latest?.text||ms.at(-1)?.text||r.need};
     }) : [];
     return web.concat(social).sort((x,y)=>Number(!!y.unread)-Number(!!x.unread)||(stamp(y.updated)||0)-(stamp(x.updated)||0));
   }
@@ -78,6 +75,10 @@
         else window.openProspectWorkspace(r.collection,r.id,!window.hasPerm('prospectsEdit'));
       };
       list.append(btn);
+      if(r.original){
+        const link=make('a','打开 '+r.name+' 的 Meta 原始对话 ↗');
+        link.href=r.original;link.target='_blank';link.rel='noopener noreferrer';list.append(link);
+      }
     }
     if(!visible.length)list.append(make('p',period==='近14天'?'此分类近14天暂无已同步的咨询。可在「历史」查看早期或时间未知的记录。':'此分类暂无已同步的咨询。Meta 原始私信可从上方入口查看。','qs-empty'));
     panel.querySelectorAll('[data-qs]').forEach(b=>b.setAttribute('aria-pressed',String(filter===b.textContent||period===b.textContent)));
@@ -95,7 +96,7 @@
     .qs-desk .qs-list{margin:14px 20px;max-height:45vh;overflow:auto}.qs-desk .qs-row{display:block;width:100%;text-align:left;margin:0 0 7px;border:1px solid #d1e3df;padding:15px}
     .qs-desk .qs-row:hover{border-color:#188573}.qs-row div{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px}.qs-desk .qs-row small{color:#54736c}.qs-desk .qs-row p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:5px 0 0;color:#294540}
     .qs-desk .qs-help,.qs-desk .qs-empty{margin:18px 22px;color:#46675e;font-size:14px}
-    </style><div class="qs-head"><button class="qs-close">关闭</button><b>住宅防侵入膜</b><div>拉斯维加斯当地时间（PT） · 近14天含今天</div><div class="qs-links"></div></div><div class="qs-tabs qs-period"></div><div class="qs-tabs qs-source"></div><div class="qs-list"></div><p class="qs-help">「历史」含时间未知的记录。系统按广告编号和客户用语筛选已同步记录，请核对需求。客户备注可加 #住宅膜 手动归类。</p>`;
+    </style><div class="qs-head"><button class="qs-close">关闭</button><b>住宅安全防入侵膜</b><div>拉斯维加斯当地时间（PT） · 近14天含今天</div><div class="qs-links"></div></div><div class="qs-tabs qs-period"></div><div class="qs-tabs qs-source"></div><div class="qs-list"></div><p class="qs-help">「历史」含时间未知的记录。已同步的广告消息和住宅膜咨询在这里跟进。补录的私信请点原始对话回复。客户备注可加 #住宅膜 手动归类。</p>`;
     panel.querySelector('.qs-close').onclick=close;
     panel.oncancel=close;
     const links=panel.querySelector('.qs-links');
@@ -127,7 +128,7 @@
     }
     if(tile){
       const n=items.filter(r=>r.unread).length;
-      tile.querySelector('strong').textContent='住宅防侵入膜'+(n?' · '+n+' 未读':'');
+      tile.querySelector('strong').textContent='安全防入侵膜'+(n?' · '+n+' 未读':'');
       tile.querySelector('small').textContent='独立咨询与聊天 · '+items.length+' 条会话';
     }
     show(a,items);
