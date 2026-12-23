@@ -92,7 +92,7 @@ async function run() {
   const app = spawn(process.execPath, ['server.js'], {
     cwd:root,
     env:{
-      ...process.env, NODE_ENV:'test', DATA_DIR:dataDir, PORT:String(appPort), HOST:'127.0.0.1',
+      ...process.env, NODE_ENV:'test', SILVER_SATIN_PRICE_USD:'1200', DATA_DIR:dataDir, PORT:String(appPort), HOST:'127.0.0.1',
       ENABLE_CLOUD_DAILY_BACKUPS:'false', STRIPE_SECRET_KEY:'sk_test_checkout_idempotency',
       STRIPE_CUSTOMER_ORDER_LIVE_ENABLED:'false', STRIPE_API_BASE_URL:`http://127.0.0.1:${stripePort}`,
       STRIPE_API_TIMEOUT_MS:'500',
@@ -236,11 +236,11 @@ async function run() {
     assert.equal(colorCatalog.response.status,200);
     assert.equal(colorCatalog.body.colors.length,2000);
     assert.equal(colorCatalog.body.colors[14],'554033');
-    assert.deepEqual(colorCatalog.body.finishes.map(({id})=>id),['gloss','matte','silver-gloss','silver-matte']);
+    assert.deepEqual(colorCatalog.body.finishes.map(({id})=>id),['gloss','matte','silver-gloss','silver-matte','silver-satin']);
     assert(colorCatalog.body.finishes.every(finish=>!Object.hasOwn(finish,'price')));
     const priceUrl = '/api/customer/custom-color-price?finish=';
     assert.equal((await request(priceUrl+'gloss')).response.status,401);
-    for (const [finish, price] of [['gloss',1000],['matte',1200],['silver-gloss',1200],['silver-matte',1200]]) {
+    for (const [finish, price] of [['gloss',1000],['matte',1200],['silver-gloss',1200],['silver-matte',1200],['silver-satin',1200]]) {
       const quote = await request(priceUrl+finish,{headers:customerHeaders});
       assert.equal(quote.response.status,200);
       assert.deepEqual(quote.body,{price,currency:'USD'});
@@ -264,6 +264,10 @@ async function run() {
     assert.equal(swatchRetry.body.orderId, swatchCheckout.body.orderId);
     assert.equal(stripePostCount,beforeSwatchRetry);
     assert.equal((await colorCheckout('QD-0015','silver-gloss','custom-swatch-test')).response.status,409);
+    const satinCheckout = await colorCheckout('QD-0233','silver-satin','custom-silver-satin-test');
+    assert.equal(satinCheckout.response.status,201);
+    assert.equal(satinCheckout.body.total,1200);
+    assert.match(lastStripeFields['line_items[0][price_data][product_data][name]'], /QD-0233 Custom Silver Satin/);
     const silverMatteCheckout = await colorCheckout('QD-0015','silver-matte','custom-silver-matte-test');
     assert.equal(silverMatteCheckout.response.status,201,JSON.stringify(silverMatteCheckout.body));
     assert.equal(silverMatteCheckout.body.total,1200);
@@ -285,6 +289,9 @@ async function run() {
     assert.equal((await productionRequest(adminHeaders, '?orderId=' + swatchOrder.id)).response.status, 404, 'Test orders stay out of the production queue');
 
     // Simulate a live paid custom order in the disposable test database.
+    const satinOrder = db.salesOrders.find(row=>row.id===satinCheckout.body.orderId);
+    assert.deepEqual(satinOrder.customWrapColor,{code:'QD-0233',hex:'28150C',finish:'silver-satin',specification:'1.52 m × 18 m'});
+    Object.assign(satinOrder,{paymentEnvironment:'live',paymentStatus:'paid',status:'待生产'});
     silverMatteOrder.paymentEnvironment = 'live';
     silverMatteOrder.paymentStatus = 'paid';
     silverMatteOrder.status = '待生产';
@@ -331,6 +338,13 @@ async function run() {
     assert.match(content, /\/MediaBox \[0 0 1070\.0787402 12755\.9055118\] \/UserUnit 4/);
     assert.doesNotMatch(content, /\/Subtype \/Image/);
     assert.match(content, /0\.33333333 0\.25098039 0\.20000000 scn/, 'PDF uses the real order color instead of request data');
+    const satinPath = artworkPath + '?orderId=' + satinOrder.id;
+    assert.equal((await request(satinPath,{headers:staffHeaders})).body.order.finish,'silver-satin');
+    const satinPdf = await fetch('http://127.0.0.1:' + appPort + satinPath, {
+      method:'POST', headers:staffHeaders, body:JSON.stringify({code:'QD-0326',finish:'matte',mode:'test'})
+    });
+    assert.equal(satinPdf.status,200);
+    assert((await satinPdf.text()).includes('0.15686275 0.08235294 0.04705882 scn'));
     await setPrint(false);
     assert.equal((await productionRequest(staffHeaders, orderQuery)).response.status, 403, 'Revocation applies to an already signed-in session');
 

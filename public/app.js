@@ -5970,7 +5970,7 @@ const views = {
     const zh = lang === 'zh';
     const canPrint = hasPerm('wrapProductionPrint');
     const tool = canPrint ? `<a class="btn primary" href="/roll-production.html" target="_blank" rel="noopener">${zh ? '按色号手动出稿' : 'Generate artwork by color code'}</a>` : '';
-    const finishes = zh ? {gloss:'定制亮面',matte:'定制哑光','silver-gloss':'定制银底亮面','silver-matte':'定制银底哑面'} : {gloss:'Custom Gloss',matte:'Custom Matte','silver-gloss':'Custom Silver Gloss','silver-matte':'Custom Silver Matte'};
+    const finishes = zh ? {gloss:'定制亮面',matte:'定制哑光','silver-gloss':'定制银底亮面','silver-matte':'定制银底哑面', 'silver-satin':'定制银光缎面'} : {gloss:'Custom Gloss',matte:'Custom Matte','silver-gloss':'Custom Silver Gloss','silver-matte':'Custom Silver Matte', 'silver-satin':'Custom Silver Satin'};
     const jobs = [...branchScopedRows(state.wrapProductionOrders || [])]
       .sort((a, b) => String(b.ageKey).localeCompare(String(a.ageKey)));
     const rows = jobs.map(order => `<tr><td>${escapeHtml(order.orderNo)}</td><td>${escapeHtml(order.customer)}</td>

@@ -75,7 +75,8 @@ const customWrapFinishes = [
   { id:'gloss', en:'Custom Gloss', zh:'定制亮面', price:1000 },
   { id:'matte', en:'Custom Matte', zh:'定制哑光', price:1200 },
   { id:'silver-gloss', en:'Custom Silver Gloss', zh:'定制银底亮面', price:1200 },
-  { id:'silver-matte', en:'Custom Silver Matte', zh:'定制银底哑面', price:1200 }
+  { id:'silver-matte', en:'Custom Silver Matte', zh:'定制银底哑面', price:1200 },
+  { id:'silver-satin', en:'Custom Silver Satin', zh:'定制银光缎面', price:Number(process.env.SILVER_SATIN_PRICE_USD) || null }
 ];
 const CUSTOM_WRAP_ROLL_METERS = 18;
 const customFilmCheckoutRequestsInFlight = new Set();
@@ -10180,7 +10181,7 @@ async function api(req, res) {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/customer/custom-colors') {
-    return send(res, 200, { colors:customWrapColors, finishes:customWrapFinishes.map(({ id, en, zh }) => ({ id, en, zh })), meters:CUSTOM_WRAP_ROLL_METERS });
+    return send(res, 200, { colors:customWrapColors, finishes:customWrapFinishes.map(({ id, en, zh, price }) => ({ id, en, zh, available: Number.isFinite(price) && price > 0 })), meters:CUSTOM_WRAP_ROLL_METERS });
   }
 
   if (url.pathname.startsWith('/api/customer/')) {
@@ -10188,7 +10189,7 @@ async function api(req, res) {
     if (!customer) return send(res, 401, { error: 'Please log in to your customer account.' });
     if (req.method === 'GET' && url.pathname === '/api/customer/custom-color-price') {
       const finish = customWrapFinishes.find(entry => entry.id === url.searchParams.get('finish'));
-      if (!finish) return send(res,400,{ error:'Choose a valid finish.' });
+      if (!finish || !Number.isFinite(finish.price) || finish.price <= 0) return send(res,400,{ error:'This finish is unavailable for online payment.' });
       return send(res,200,{ price:finish.price, currency:'USD' });
     }
     if (req.method === 'GET' && url.pathname === '/api/customer/bootstrap') return send(res, 200, portalCustomerSnapshot(db, customer), undefined, req);
@@ -10242,7 +10243,7 @@ async function api(req, res) {
       const colorIndex = /^QD-\d{4}$/.test(customColorCode) ? Number(customColorCode.slice(3)) - 1 : -1;
       const colorHex = customWrapColors[colorIndex];
       const colorFinish = customWrapFinishes.find(finish => finish.id === body.customColorFinish);
-      if (fromSwatchBook && (!colorHex || !colorFinish || body.modelCode)) {
+      if (fromSwatchBook && (!colorHex || !colorFinish || !Number.isFinite(colorFinish.price) || colorFinish.price <= 0 || body.modelCode)) {
         return send(res,400,{ error:'Choose a valid color code and finish.' });
       }
       const modelCode = String(body.modelCode || '').trim();

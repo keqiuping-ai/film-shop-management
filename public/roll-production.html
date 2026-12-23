@@ -31,7 +31,7 @@ button:disabled{opacity:.5;cursor:default}
 <div class="grid">
 <label>色号<input id="code" type="search" placeholder="例如 0001、QD-0027" autocomplete="off"></label>
 <label>膜材 / 表面<select id="finish">
-<option value="">选择订单工艺</option><option value="gloss">定制亮面</option><option value="matte">定制哑光</option><option value="silver-gloss">定制银底亮面</option><option value="silver-matte">定制银底哑面</option>
+<option value="">选择订单工艺</option><option value="gloss">定制亮面</option><option value="matte">定制哑光</option><option value="silver-gloss">定制银底亮面</option><option value="silver-matte">定制银底哑面</option><option value="silver-satin">定制银光缎面</option>
 </select></label>
 <label>成稿宽度（毫米）<input id="width" type="text" value="1510" readonly></label>
 <label>订单或膜材编号（选填）<input id="reference" placeholder="例如 FILM-02" maxlength="32"></label>
@@ -103,7 +103,7 @@ for (const button of buttons) button.addEventListener('click', async () => {
   const mode = button.dataset.mode;
   const test = mode === 'test';
   const scaled = mode === 'scaled';
-  const finishName = {gloss:'Gloss',matte:'Matte','silver-gloss':'Silver-Gloss','silver-matte':'Silver-Matte'}[finish];
+  const finishName = {gloss:'Gloss',matte:'Matte','silver-gloss':'Silver-Gloss','silver-matte':'Silver-Matte', 'silver-satin':'Silver-Satin'}[finish];
   const name = [code, finishName, width + 'x' + (test ? 500 : 18000) + 'mm', test ? 'TEST' : scaled ? 'SCALE-10X' : 'FULL', reference].filter(Boolean).join('_') + '.pdf';
   exporting = true;
   sync();

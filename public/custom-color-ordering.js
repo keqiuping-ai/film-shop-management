@@ -13,7 +13,7 @@
   const copy = (english, chinese) => zh() ? chinese : english;
 
   function parse(value) {
-    return /^QD[-\s]?(\d{1,4})(?:\s+(MATTE|MAT|SILVER[-\s]+(?:GLOSS|MATTE)|GLOSS))?$/i.exec(value.trim());
+    return /^QD[-\s]?(\d{1,4})(?:\s+(MATTE|MAT|SILVER[-\s]+(?:GLOSS|MATTE|SATIN)|GLOSS))?$/i.exec(value.trim());
   }
 
   const vehicleImage = new Image();
@@ -80,7 +80,7 @@
     const ctx = canvas.getContext('2d');
     const pixels = new ImageData(new Uint8ClampedArray(sourcePixels.data), sourcePixels.width, sourcePixels.height);
     const rgb = hex.match(/../g).map(channel => parseInt(channel, 16));
-    const reflection = { matte: .09, gloss: .60, 'silver-gloss': .86, 'silver-matte': .18 }[finish] ?? .30;
+    const reflection = { matte: .09, gloss: .60, 'silver-gloss': .86, 'silver-matte': .18, 'silver-satin': .42 }[finish] ?? .30;
     for (let i = 0; i < pixels.data.length; i += 4) {
       if (!maskPixels[i + 3]) continue;
       const luminance = (pixels.data[i] * .2126 + pixels.data[i + 1] * .7152 + pixels.data[i + 2] * .0722) / 255;
@@ -219,7 +219,7 @@
       price.hidden = true;
       const size = document.createElement('p');
       size.textContent = `1.52 m × ${meters} m · ${copy('1 roll', '1 卷')}`;
-      const preferred = { MATTE: 'matte', MAT: 'matte', 'SILVER GLOSS': 'silver-gloss', 'SILVER MATTE': 'silver-matte', GLOSS: 'gloss' }[match[2]?.toUpperCase().replace(/[-\s]+/g, ' ')];
+      const preferred = { MATTE: 'matte', MAT: 'matte', 'SILVER GLOSS': 'silver-gloss', 'SILVER MATTE': 'silver-matte', 'SILVER SATIN': 'silver-satin', GLOSS: 'gloss' }[match[2]?.toUpperCase().replace(/[-\s]+/g, ' ')];
       const pending = sessionStorage.getItem('quadCustomer.customColorFinish');
       sessionStorage.removeItem('quadCustomer.customColorFinish');
       let finish = finishes.find(entry => entry.id === (pending || preferred));
@@ -247,7 +247,11 @@
       };
       const button = document.createElement('button');
       button.type = 'button';
-      button.disabled = !finish;
+      const updateAvailability = () => {
+        button.disabled = !finish || finish.available === false;
+        if (finish?.available === false) status.textContent = copy('Contact sales for pricing.', '请联系销售人员询价。');
+      };
+      updateAvailability();
       const purchaseLabel = copy('Purchase', '采购');
       button.textContent = purchaseLabel;
       for (const entry of finishes) {
@@ -261,7 +265,7 @@
           price.hidden = true;
           status.textContent = '';
           button.textContent = purchaseLabel;
-          button.disabled = false;
+          updateAvailability();
           updateSample();
           updatePreview();
         };
@@ -270,7 +274,7 @@
       updateSample();
       const requestIds = new Map();
       button.onclick = async () => {
-        if (!finish || quoting) return;
+        if (!finish || finish.available === false || quoting) return;
         if (!requireDealerForCatalogOrder('color-wrap')) {
           sessionStorage.setItem('quadCustomer.customColorFinish', finish.id);
           sessionStorage.setItem('quadCustomer.customColorSearch', value);
@@ -291,7 +295,7 @@
             status.textContent = error.message;
           } finally {
             quoting = false;
-            button.disabled = false;
+            updateAvailability();
           }
           return;
         }
