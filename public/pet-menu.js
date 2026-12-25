@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   if (window.QuadPetMenu) return;
-  const version = '12';
+  const version = '13';
   let scriptReady, styleReady;
   function identity() {
     const ctx = window.getQuadCallContext?.();
@@ -62,7 +62,7 @@
     const caption = document.createElement('small');
     const en = document.documentElement.lang.startsWith('en') || document.querySelector('#langToggle')?.textContent.trim() === '中文';
     name.textContent = en ? 'Pet Decal Orders' : '宠物车贴订单';
-    caption.textContent = en ? 'Photos, proofs and shipping' : '收图、样稿、付款与发货';
+    caption.textContent = en ? 'Callbacks, photos, proofs and shipping' : '客户回电、收图、样稿、付款与发货';
     tile.append(icon, name, caption);
     tile.addEventListener('click', open);
     const anchor = grid.querySelector('[data-module="orders"]') || grid.querySelector('[data-module="rollProduction"]');

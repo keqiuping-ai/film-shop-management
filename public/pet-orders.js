@@ -253,6 +253,143 @@
     source.onchange = render;
     return {root,load,t};
   }
+  // Callback requests are not orders. Fetch only their count until staff open this pane.
+  function callbackView(api, authorized, t, onToggle) {
+    const root = node('section','qp-callbacks');
+    root.hidden = true;
+    const toggle = button('', onToggle, 'qp-callback-toggle');
+    const pending = button('', () => load('pending'));
+    const done = button(t('已处理','Handled'), () => load('done'));
+    const stamp = node('span','qp-muted');
+    const bar = group(pending,done,stamp);
+    const message = node('p','qp-muted');
+    message.setAttribute('role','status');
+    const list = node('div','qp-callback-list');
+    const pages = group();
+    pages.classList.add('qp-pages');
+    root.append(bar,node('p','qp-guidance',t(
+      '客户仅申请一次关于宠物车贴的人工回电。拨号前请刷新，处理后立即标记，避免重复联系。请勿发送营销短信。',
+      'Each request covers one manual call about pet decals. Refresh before calling and mark it handled right away. No marketing texts.'
+    )),message,list,pages);
+    const entry = {home:t('首页','Home'),preview:t('免费预览','Free preview'),checkout:t('结账','Checkout')};
+    const doors = t(covers,{both:'Both front doors',driver:'Driver’s front door',passenger:'Passenger’s front door'});
+    const local = t(clock,new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',dateStyle:'medium',timeStyle:'short'}));
+    const displayDate = value => value && Number.isFinite(Date.parse(value)) ? local.format(new Date(value)) : '—';
+    let sequence = 0, saving = false, count, status = 'pending', cursors = [];
+    function badge(value) {
+      count = Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+      const suffix = ' (' + (count ?? '—') + ')';
+      pending.textContent = t('待回电','Pending') + suffix;
+      toggle.textContent = root.hidden ? t('待回电','Callbacks') + suffix : t('返回订单','Back to orders');
+      toggle.classList.toggle('qp-has-calls',root.hidden && count > 0);
+      toggle.setAttribute('aria-expanded',String(!root.hidden));
+    }
+    async function checkCount() {
+      if (!root.hidden) return;
+      const seq = ++sequence;
+      try {
+        const data = await api('?count=1');
+        if (seq === sequence && authorized()) badge(data.pendingCount);
+      } catch {
+        if (seq === sequence && authorized()) badge();
+      }
+    }
+    function show(open) {
+      ++sequence;
+      root.hidden = !open;
+      list.replaceChildren();
+      pages.replaceChildren();
+      message.textContent = stamp.textContent = '';
+      badge(count);
+      if (open) load('pending');
+    }
+    function renderRow(row, last) {
+      const card = node('article','qp-callback-card');
+      const handled = row.status === 'done';
+      const phone = handled ? '••• ••• ' + row.phone.slice(-4) :
+        row.phone.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '+1 ($1) $2-$3');
+      const who = node('div','qp-callback-who');
+      who.append(node('strong',null,phone),node('span','qp-muted',t('申请于 ','Requested ') + displayDate(row.createdAt)));
+      const details = node('div','qp-callback-details');
+      details.append(node('strong',null,[styles[row.template] || t('款式未选','No style selected'),
+        doors[row.coverage] || t('车门未选','No doors selected')].join(' · ')),
+        node('span','qp-muted',t('入口 · ','Source · ') + (entry[row.entry] || '—')));
+      card.append(who,details);
+      if (handled) {
+        card.append(node('span','qp-muted',t('已处理 · ','Handled · ') + displayDate(row.handledAt)));
+      } else {
+        const mark = button(t('标记已处理','Mark handled'),async () => {
+          if (saving || !authorized() || !list.contains(card)) return;
+          if (!window.confirm(t('确认已处理尾号 ' + row.phone.slice(-4) + ' 的回电申请？此操作会移出待回电列表。',
+            'Mark the request ending in ' + row.phone.slice(-4) + ' as handled? It will leave the pending list.'))) return;
+          saving = pending.disabled = done.disabled = toggle.disabled = true;
+          list.replaceChildren();
+          pages.replaceChildren();
+          message.textContent = t('正在保存…','Saving…');
+          let confirmed = false;
+          try {
+            const result = await api('/' + pathFor(row.id),{method:'PATCH',body:JSON.stringify({status:'done'})});
+            confirmed = result.ok === true;
+          } catch { /* No automatic write retries. Require a fresh read before another call. */ }
+          finally { saving = pending.disabled = done.disabled = toggle.disabled = false; }
+          if (!authorized()) return;
+          if (!confirmed) {
+            badge();
+            message.textContent = t('处理状态未确认。请刷新核对，暂勿重复回电。','Status unknown. Refresh to verify before calling again.');
+            return;
+          }
+          load('pending',last ? cursors.slice(0,-1) : cursors,t('已标记处理。','Marked as handled.'));
+        },'qp-primary');
+        card.append(mark);
+      }
+      return card;
+    }
+    async function load(filter, stack=[], notice='') {
+      if (root.hidden || saving) return;
+      const seq = ++sequence;
+      status = filter;
+      cursors = stack;
+      pending.setAttribute('aria-pressed',String(filter === 'pending'));
+      done.setAttribute('aria-pressed',String(filter === 'done'));
+      const query = new URLSearchParams({status:filter,limit:'30'});
+      if (stack.length) query.set('cursor',stack.at(-1));
+      list.replaceChildren();
+      pages.replaceChildren();
+      stamp.textContent = '';
+      message.textContent = t('正在读取回电申请…','Loading requests…');
+      root.scrollTop = 0;
+      try {
+        const data = await api('?' + query);
+        if (seq !== sequence || !authorized()) return;
+        const {callbacks,pendingCount,nextCursor} = data;
+        if (!Number.isSafeInteger(pendingCount) || pendingCount < 0 || !Array.isArray(callbacks) ||
+            !callbacks.every(row=>row?.status===filter && typeof row.phone==='string' &&
+              (filter==='done' ? /^\d{4}$/ : /^\+1\d{10}$/).test(row.phone) && row.id != null) ||
+            (nextCursor != null && !/^\d+$/.test(nextCursor))) throw Error();
+        badge(pendingCount);
+        stamp.textContent = t('洛杉矶时间 · 刷新于 ','Los Angeles · Updated ') + local.format(new Date());
+        if (!callbacks.length && stack.length) return load(filter,stack.slice(0,-1),notice);
+        message.textContent = notice;
+        if (!callbacks.length) {
+          list.append(node('p','qp-empty',filter==='pending' ? t('暂无待回电申请','No pending requests') : t('暂无已处理申请','No handled requests')));
+          return;
+        }
+        list.append(...callbacks.map(row=>renderRow(row,callbacks.length===1)));
+        if (stack.length || nextCursor) {
+          const prev = button(t('上一页','Previous'),()=>load(filter,stack.slice(0,-1)));
+          const next = button(t('下一页','Next'),()=>load(filter,[...stack,nextCursor]));
+          prev.disabled = !stack.length; next.disabled = !nextCursor;
+          pages.append(prev,node('span','qp-muted',t('第 '+(stack.length+1)+' 页','Page '+(stack.length+1))),next);
+        }
+      } catch {
+        if (seq !== sequence || !authorized()) return;
+        badge();
+        message.textContent = t('回电记录暂时无法读取，请刷新后再联系客户。','Requests unavailable. Refresh before calling.');
+      }
+    }
+    badge();
+    return {root,toggle,show,checkCount,refresh:()=>load(status)};
+  }
   const errorLabels = {
     link_unavailable: '此订单暂时不能找回链接，请核对订单、付款状态和原始下单时间。',
     proof_locked: '当前状态不能上传样稿，请刷新核对。', approval_required: '请先确认收款且最新版样稿已获客户批准。',
@@ -310,7 +447,8 @@
       feedback.classList.toggle('qp-error', error);
       feedback.textContent = text;
     }
-    async function api(suffix, init={}, binary=false) {
+    const api = (suffix,init,binary) => adminRequest('orders',suffix,init,binary);
+    async function adminRequest(resource,suffix,init={},binary=false) {
       if (!authorized()) { close(true); throw Error('登录状态已变更。'); }
       const headers = { Authorization: 'Bearer ' + initial.token };
       if (typeof init.body === 'string') headers['Content-Type'] = 'application/json';
@@ -319,9 +457,9 @@
       abort.signal.addEventListener('abort',stop,{once:true});
       const timer = setTimeout(stop, init.body instanceof FormData || binary ? 90000 : 30000);
       try {
-        const response = await fetch('/api/pet/admin/orders' + suffix, {
+        const response = await fetch('/api/pet/admin/' + resource + suffix, {
           ...init, credentials:'same-origin', mode:'same-origin', redirect:'error', cache:'no-store',
-          referrerPolicy:'no-referrer', headers, signal:timeout.signal
+          referrerPolicy:resource==='callbacks' ? 'origin' : 'no-referrer', headers, signal:timeout.signal
         });
         if (response.status === 401 || response.status === 403) {
           close(true);
@@ -347,12 +485,17 @@
     const title = node('h2', null, '宠物车贴订单');
     const indicators = node('div', 'qp-row');
     const report = funnelView(api, authorized);
-    const refresh = button('刷新', () => report.root.hidden ? load(offset,history) : report.load());
+    const refresh = button('刷新', () => {
+      if (!calls.root.hidden) return calls.refresh();
+      calls.checkCount();
+      return report.root.hidden ? load(offset,history) : report.load();
+    });
     const back = button('订单列表', () => content.classList.remove('qp-show-detail'), 'qp-back');
     const reportLabel = report.t('访问与成交','Visits & orders');
     const toggle = button(reportLabel, () => {
       const open = report.root.hidden;
       report.root.hidden = !open;
+      calls.toggle.hidden = open;
       content.hidden = indicators.hidden = back.hidden = open;
       dialog.classList.toggle('qp-report-open',open);
       toggle.setAttribute('aria-expanded',String(open));
@@ -362,7 +505,15 @@
       if (open) { report.root.scrollTop = 0; report.load(); }
     });
     toggle.setAttribute('aria-expanded','false');
-    const header = group(back, title, indicators, toggle,refresh,button(report.t('关闭','Close'), () => close()));
+    const calls = callbackView((suffix,init)=>adminRequest('callbacks',suffix,init),authorized,report.t,()=>{
+      const open = calls.root.hidden;
+      calls.show(open);
+      content.hidden = indicators.hidden = back.hidden = toggle.hidden = open;
+      dialog.classList.toggle('qp-callback-open',open);
+      title.textContent = open ? report.t('客户回电','Callbacks') : '宠物车贴订单';
+      refresh.textContent = open ? report.t('刷新','Refresh') : '刷新';
+    });
+    const header = group(back, title, indicators, calls.toggle,toggle,refresh,button(report.t('关闭','Close'), () => close()));
     header.classList.add('qp-head');
     const search = node('form','qp-search');
     const term = node('input');
@@ -382,7 +533,7 @@
     const pages = group(previous,total,following); pages.classList.add('qp-pages');
     side.append(search,rows,pages);
     content.append(side,detail);
-    dialog.append(header,feedback,content,report.root);
+    dialog.append(header,feedback,content,report.root,calls.root);
     document.body.append(dialog);
     dialog.showModal();
     function updateRows() {
@@ -679,6 +830,7 @@
       }
     }
     load(0,[]);
+    calls.checkCount();
   }
   window.QuadPetOrders = { open:start, checkAccount:()=>active?.checkAccount(), close:()=>active?.close() };
 })();
