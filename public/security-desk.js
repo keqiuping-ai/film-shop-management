@@ -41,7 +41,7 @@
     return diff>=0 && diff<14;
   }
   function leads(a) {
-    const web=a.site ? (window.WebsiteStaff?.securityRows?.() || []).map(r=>({...r,channel:r.callback?'A · 同意回电 · '+r.callback.time+' PT · ZIP '+r.callback.zip:'网站',site:true})) : [];
+    const web=a.site ? (window.WebsiteStaff?.securityRows?.() || []).map(r=>({...r,channel:r.callback?'A2 · 同意回电 · '+r.callback.time+' PT · ZIP '+r.callback.zip:'网站',site:true})) : [];
     const social=a.social ? window.allCustomerCenterRows().filter(r=>r.status!=='无效'&&matches(r)).map(r=>{
       const ms=(r.conversationMessages||[]).filter(m=>m.direction==='inbound'||m.speaker==='customer');
       const latest=ms.filter(m=>Number.isFinite(stamp(m.timestamp))).sort((x,y)=>stamp(y.timestamp)-stamp(x.timestamp))[0];
