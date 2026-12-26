@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const ads = new Map([['120251552997240061','A'],['120251602105230061','A2'],['120251553048500061','B'],['120251561342660061','C']]);
+  const ads = new Map([['120251552997240061','A'],['120251602105230061','A2'],['120251602137090061','D'],['120251602145540061','E'],['120251553048500061','B'],['120251561342660061','C']]);
   const adId = event => [event?.referral,event?.postback?.referral,event?.message?.referral]
     .map(r=>String(r?.ad_id||'')).find(id=>ads.has(id));
   const findAds = row => {
