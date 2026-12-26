@@ -7026,6 +7026,62 @@ async function handleMetaMessengerWebhook(req, res, db, url) {
   return handleMetaWebhook(req, res, db, url);
 }
 
+// Inbox imports contain a Business Suite thread link, not a messaging recipient ID.
+async function resolveImportedInboxRecipient(db, item) {
+  const thread = /^meta-inbox:(IG_MESSAGE|FB_MESSAGE):(\d+)$/.exec(item.externalId || '');
+  const unavailable = '无法核对原始会话，请复制英文到原始对话发送。';
+  if (!thread) throw new Error(unavailable);
+  const pageId = '475145269022890';
+  const link = new URL(item.profileUrl);
+  if (link.origin !== 'https://business.facebook.com' || !link.pathname.startsWith('/latest/inbox/')
+    || link.searchParams.get('asset_id') !== pageId || link.searchParams.get('selected_item_id') !== thread[2]) {
+    throw new Error(unavailable);
+  }
+  const instagram = thread[1] === 'IG_MESSAGE';
+  const name = String(item.customer || '').trim().replace(/^@/, '').toLowerCase();
+  const inbound = (item.conversationMessages || []).filter(row => customerServiceMessageRole(row) === 'customer'
+    && row.channel === 'meta' && row.text).at(-1);
+  if (!name || !inbound) throw new Error(unavailable);
+  const config = metaMessengerConfig(db);
+  if (!config.pageAccessToken) throw new Error('Meta 直发尚未授权，请在原始对话发送。');
+  const token = await resolveMetaPageAccessToken(config, pageId);
+  async function readGraph(path, fields, extra = {}) {
+    const params = metaGraphAccessParams(config, token);
+    params.set('fields', fields);
+    for (const [key, value] of Object.entries(extra)) params.set(key, value);
+    const response = await fetch(`${config.graphBaseUrl}/${encodeURIComponent(config.graphVersion)}/${path}?${params}`,
+      {signal: AbortSignal.timeout(10000)});
+    const body = await response.json();
+    if (!response.ok || body.error) throw new Error('Meta 无法读取原始会话，请检查私信授权或在原始对话发送。');
+    return body;
+  }
+  const matches = [];
+  let after = '';
+  for (let page = 0; page < 3; page++) {
+    const list = await readGraph(pageId + '/conversations', 'id,participants',
+      {platform: instagram ? 'instagram' : 'messenger', limit:'100', ...(after ? {after} : {})});
+    for (const conversation of list.data || []) {
+      for (const person of conversation.participants?.data || []) {
+        const handle = instagram ? person.username : person.name;
+        if (String(handle || '').toLowerCase() === name && /^\d+$/.test(person.id)) {
+          matches.push({conversation, person});
+        }
+      }
+    }
+    if (!list.paging?.next || (instagram && matches.length)) break;
+    after = list.paging.cursors?.after;
+    if (!after || page === 2) throw new Error(unavailable);
+  }
+  if (matches.length !== 1) throw new Error(unavailable);
+  const {conversation, person} = matches[0];
+  const history = await readGraph(encodeURIComponent(conversation.id) + '/messages', 'from,message,created_time', {limit:'25'});
+  const verified = history.data?.some(row => String(row.from?.id) === String(person.id)
+    && String(row.message || '').trim() === String(inbound.text).trim()
+    && Math.abs(Date.parse(row.created_time) - Date.parse(inbound.timestamp)) < 60000);
+  if (!verified) throw new Error(unavailable);
+  return {metaPsid:String(person.id), externalBusinessId:pageId, metaPlatform: instagram ? 'instagram' : 'facebook'};
+}
+
 async function sendMetaMessengerReply(db, item, text) {
   const config = metaMessengerConfig(db);
   if (!config.pageAccessToken) throw new Error('Meta Page Access Token 尚未配置，请先在设置里填写');
@@ -13571,20 +13627,32 @@ async function api(req, res) {
     if (!item) return send(res, 404, { error: '找不到客户记录' });
     const requiredChannel = customerServiceRequiredReplyChannel(item);
     if (requiredChannel && requiredChannel !== 'meta') return send(res, 409, { error: `客户最后通过 ${requiredChannel === 'sms' ? '手机短信' : 'Yelp'} 联系，请继续使用原通道回复` });
-    if (!metaPsidFromItem(item)) return send(res, 400, { error: '这条客户记录没有 Meta PSID，不能通过 Meta 私信回复' });
+
     if (!text && !attachment?.url) return send(res, 400, { error: 'Meta 私信内容不能为空' });
     if (attachment && (text || !String(attachment.type || '').startsWith('image/') || !String(attachment.url || '').startsWith(`${requestPublicBaseUrl(req)}/customer-media/`))) return send(res, 400, {error:'请选择已上传的图片，并将文字与图片分开发送'});
     const languageError = customerOutboundLanguageError(text);
     if (languageError) return send(res, 400, { error: languageError });
     if (text.length > 1600) return send(res, 400, { error: 'Meta 私信内容不能超过 1600 个字符' });
-    const sent = attachment ? await sendMetaMessengerImage(db, item, attachment.url) : await sendMetaMessengerReply(db, item, text);
+    const imported = String(item.externalId || '').startsWith('meta-inbox:');
+    if (imported && (attachment || !/[a-z]/i.test(text))) return send(res, 400, {error:'请先确认英文译文'});
+    if (!imported && !metaPsidFromItem(item)) return send(res, 400, {error:'缺少 Meta 私信收件人'});
+    let target = item;
+    if (imported) {
+      try {
+        target = await resolveImportedInboxRecipient(db, item);
+      } catch (error) {
+        return send(res, 409, {error: error.message.includes('原始对话') ? error.message : '无法连接 Meta，请在原始对话发送。'});
+      }
+    }
+    const sent = attachment ? await sendMetaMessengerImage(db, target, attachment.url) : await sendMetaMessengerReply(db, target, text);
+    if (imported) item.metaPlatform = target.metaPlatform;
     const now = new Date().toISOString();
     appendMetaMessengerMessage(item, {
       mid: sent.messageId || `quad-meta-${id()}`,
       text,
       ...(attachment ? {attachments:[{type:'image',payload:{url:attachment.url}}]} : {}),
       timestamp: Date.parse(now)
-    }, String(item.externalBusinessId || ''), metaPsidFromItem(item), 'outbound', user.name || user.email);
+    }, String(target.externalBusinessId || ''), metaPsidFromItem(target), 'outbound', user.name || user.email);
     const savedMetaMessage = (item.conversationMessages || []).at(-1);
     if (savedMetaMessage && attachment) {
       savedMetaMessage.attachment = {name:String(attachment.name || 'Color preview.jpg'), type:String(attachment.type), url:String(attachment.url), size:Number(attachment.size || 0), kind:'image'};

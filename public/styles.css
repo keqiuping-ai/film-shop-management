@@ -2779,3 +2779,12 @@ body.image-preview-active { overflow: hidden; }
 .external-reply-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .external-reply-actions span { font-size:14px; color:var(--muted); }
 #externalEnglishReply { background:#f1f8fa; color:#173d4b; }
+
+.prospect-external-reply { display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:12px; }
+.prospect-external-reply label, .prospect-external-reply #prospectReplyInput { grid-column:1/-1; }
+.external-reply-actions { align-self:center; max-width:310px; }
+.external-reply-actions span { flex-basis:100%; }
+@media(max-width:760px) {
+  .prospect-external-reply { grid-template-columns:minmax(0,1fr); }
+  .external-reply-actions { max-width:none; }
+}

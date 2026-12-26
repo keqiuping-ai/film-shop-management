@@ -9615,14 +9615,44 @@ function installExternalReplyComposer(footer, original) {
     <textarea id="prospectReplyInput" rows="3" maxlength="3000" oninput="prospectReplyRevision += 1"></textarea>
     <textarea id="externalEnglishReply" rows="3" readonly aria-label="English" placeholder="${lang === 'zh' ? '英文译文' : 'English translation'}"></textarea>
     <div class="external-reply-actions">
-      <button type="button" class="btn primary" disabled>${lang === 'zh' ? '复制英文' : 'Copy English'}</button>
+      <button type="button" class="btn primary" disabled>${lang === 'zh' ? '发送英文' : 'Send English'}</button>
+      <button type="button" class="btn" disabled>${lang === 'zh' ? '复制英文' : 'Copy English'}</button>
       <a class="btn" target="_blank" rel="noopener noreferrer">${lang === 'zh' ? '打开原始对话 · ' : 'Open chat · '}${platform}</a>
       <span role="status"></span>
     </div>`;
   footer.querySelector('a').href = original;
   const output = footer.querySelector('#externalEnglishReply');
-  const copy = footer.querySelector('button');
+  const [send, copy] = footer.querySelectorAll('button');
   const status = footer.querySelector('[role=status]');
+  send.addEventListener('click', async () => {
+    const text = output.value.trim();
+    const {collection, item} = activeCustomerWorkspaceItem();
+    if (send.disabled || customerMessageSending || !item || !isEnglishReply(text) || !hasPerm('prospectsEdit')) return;
+    const source = footer.querySelector('#prospectReplyInput');
+    source.readOnly = true;
+    send.disabled = copy.disabled = customerMessageSending = true;
+    status.textContent = lang === 'zh' ? '正在核对会话并发送…' : 'Verifying and sending…';
+    try {
+      const result = await api('/api/meta/send', {
+        method:'POST', body:JSON.stringify({collection, id:item.id, text}), timeoutMs:65000
+      });
+      if (!result.ok) throw new Error('发送未确认，请检查原始对话。');
+      state = result.data;
+      broadcastDataChange();
+      if (footer.isConnected) {
+        source.value = output.value = '';
+        prospectReplyRevision += 1;
+        renderProspectWorkspace();
+      }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      customerMessageSending = false;
+      source.readOnly = false;
+      send.disabled = copy.disabled = !isEnglishReply(output.value);
+      updateCustomerReplyLanguageGuard();
+    }
+  });
   copy.addEventListener('click', async () => {
     const text = output.value.trim();
     if (copy.disabled || !isEnglishReply(text) || !hasPerm('prospectsEdit')) return;
@@ -9651,7 +9681,7 @@ function scheduleReplyTranslation(event) {
   if (external) {
     const output = external.querySelector('#externalEnglishReply');
     output.value = isEnglishReply(text) && !event.isComposing ? text : '';
-    external.querySelector('button').disabled = !output.value;
+    external.querySelectorAll('button').forEach(button => { button.disabled = !output.value || customerMessageSending; });
     status.textContent = '';
   }
   if (event.type === 'input') clearCustomerReplyTranslation();
@@ -9683,7 +9713,7 @@ async function translateCustomerReplyChineseToEnglish(automatic = false) {
     const external = input.closest('.prospect-external-reply');
     if (external) {
       external.querySelector('#externalEnglishReply').value = result.englishText;
-      external.querySelector('button').disabled = false;
+      external.querySelectorAll('button').forEach(button => { button.disabled = customerMessageSending; });
       external.querySelector('[role=status]').textContent = '';
       return;
     }
