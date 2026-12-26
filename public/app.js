@@ -9321,7 +9321,7 @@ function renderProspectWorkspace() {
     const vehicle = workspace.querySelector('#workspaceVehicle');
     if (vehicle && !vehicle.value) vehicle.closest('label').style.display = 'none';
     const need = workspace.querySelector('#workspaceNeed');
-    need.closest('label').querySelector('span').textContent = lang === 'zh' ? '住宅安全防入侵膜 · 客户需求' : 'Home security film needs';
+    need.closest('label').querySelector('span').textContent = lang === 'zh' ? '防侵入膜 · 客户需求' : 'Forced entry resistance window film needs';
     workspace.querySelector('#workspaceCallNote').placeholder = lang === 'zh' ? '记录玻璃尺寸、窗户数量、测量安排和报价' : 'Pane sizes, count, measurement visit and quote';
     workspace.querySelector('#workspaceFollowUpReason').placeholder = lang === 'zh' ? '例如：确认客户方便上门测量的时间' : 'Confirm a time to measure the windows';
   }
