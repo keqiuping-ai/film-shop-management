@@ -328,3 +328,19 @@ test("residential and general guest threads cannot read or append across desks",
     assert.equal((await call(path, body.token, "GET")).body.messages.length, 1);
   }
 });
+test("security desk checks staff claims without blocking inbound requests or other desks", async () => {
+  const user={id:'owner',role:'owner',active:true};
+  let db={users:[user]};
+  const route=create({readDb:()=>db,writeDb:value=>{db=value},readBody:async req=>req.body,send:(res,status,body)=>Object.assign(res,{status,body}),notifyDataChanged:()=>{}});
+  async function call(path,body,staff=null){
+    const res={};await route({headers:{},method:'POST',socket:{remoteAddress:'test'},body},res,new URL(path,'http://test'),staff);return res;
+  }
+  const text="Our film stops intruders";
+  const guest=await call('/api/website-chat?desk=security',{name:'Test',contact:'a@example.test',text});
+  assert.equal(guest.status,200);
+  const id=guest.body.id;
+  assert.ok(id);
+  assert.equal((await call('/api/website-messages',{id,text},user)).status,400);
+  assert.equal((await call('/api/website-messages/send-email',{id,subject:text,text:'Hi'},user)).status,400);
+  assert.equal((await call('/api/website-messages',{id,text:'Glass can still break. Entry is possible.'},user)).status,200);
+});

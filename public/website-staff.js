@@ -352,7 +352,12 @@
     p.style =
       "position:fixed;inset:5vh 3vw;z-index:10020;background:#f7fafb;color:#17212b;border:1px solid #cddde2;border-radius:14px;padding:18px;box-shadow:0 5px 30px #0005;display:flex;flex-direction:column;font:16px system-ui";
     p.innerHTML = `<header style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px"><strong>网站客户留言</strong><button class="btn" type="button" data-manage-access hidden>管理接收权限</button></div><button class="btn" data-close>关闭 ×</button></header><div class="website-staff-layout"><div data-list class="website-staff-list"></div><div class="website-staff-conversation"><div class="website-customer-head"><b data-title style="overflow-wrap:anywhere"></b><div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px"><button class="btn website-email-toggle" type="button" data-email-toggle hidden>✉️ 发邮件</button><button class="btn danger" type="button" data-delete hidden>删除会话</button></div></div><form data-email-form class="website-email-form" hidden><div><strong>直接发送邮件</strong><small>收件人：<span data-email-to></span></small></div><label>主题<input data-email-subject maxlength="200" required placeholder="请输入邮件主题"></label><label>正文<textarea data-email-text maxlength="8000" required rows="5" placeholder="请输入邮件正文…"></textarea></label><div class="website-email-actions"><span data-email-status role="status"></span><button class="btn" type="button" data-email-cancel>取消</button><button class="btn primary" type="submit" data-email-send>发送邮件</button></div></form><div data-history class="website-staff-history" aria-live="polite"></div><form data-form class="website-staff-form"><div data-translation-preview class="website-reply-translation" hidden></div><div class="website-staff-translate-row"><button class="btn" type="button" data-translate-reply>🌐 中英AI翻译</button><span data-status role="status"></span></div><textarea data-text maxlength="4000" required rows="3" placeholder="可以先输入中文，翻译成英文后再发送…"></textarea><div data-language-warning class="website-language-warning" role="alert" hidden></div><button class="btn primary" data-send type="submit">发送回复</button></form></div></div>`;
-    if (residential) p.querySelector("header strong").textContent = "住宅防侵入膜 · 网站咨询";
+    if (residential) p.querySelector("header strong").textContent = "防侵入膜 · 网站咨询";
+    if (residential) {
+      const tip=document.createElement("small");
+      tip.textContent="仅书面核实后报价。禁承诺阻入、时长、保险或隔热效果。事故转主管。";
+      p.querySelector("[data-form]").prepend(tip);
+    }
     document.body.append(p);
     p.querySelector("[data-close]").onclick = () => p.remove();
     const manageAccess = p.querySelector("[data-manage-access]");

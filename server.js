@@ -4719,6 +4719,7 @@ function addCustomerAiAutoReplyLog(db, entry) {
 }
 
 const securityRouting = require('./public/security-routing');
+const filmReview = require('./lib/film-review');
 function savedMetaPageAccessToken(db) {
   return String(process.env.META_PAGE_ACCESS_TOKEN || process.env.FACEBOOK_PAGE_ACCESS_TOKEN || decryptSecret(db?.settings?.metaPageAccessTokenEncrypted) || '').trim();
 }
@@ -4766,6 +4767,11 @@ function metaSettingsStatus(db, req = null) {
 }
 
 async function createCustomerAiReplyDraft(db, row, requestedChannel = '') {
+  if (securityRouting.matches(row.item)) {
+    const inbound = customerAiAutoReplyLatestInbound(row.item);
+    const draft = normalizeCustomerAiDraft(filmReview.draft(inbound?.text || row.item.need));
+    return { provider: 'film-review', model: 'manual-review-v1', durationMs: 0, draft, knowledgeEntryIds: [], experienceIds: [] };
+  }
   const task = safeCustomerServiceTask(row);
   const branch = customerBranchForItem(db, row.item);
   task.city = String(row.item?.city || '');
@@ -4773,11 +4779,8 @@ async function createCustomerAiReplyDraft(db, row, requestedChannel = '') {
   const knowledgeEntries = relevantCustomerAiKnowledge(db, row.item, branch);
   const experiences = relevantCustomerAiExperiences(db, row.item, branch);
   const playbook = applicableCustomerAiPlaybook(db, task);
-  const homeFilm = securityRouting.matches(row.item);
-  const mediaPolicy = customerAiMediaPolicy(db, homeFilm ? [] : playbook);
-  const prompt = homeFilm
-    ? customerAiReplyPrompt(task, requestedChannel, [], branch, [], [], mediaPolicy) + '\nHome Security Window Film only. Answer the residential window question. Never mention decals, vehicle tint or their pricing. No guaranteed prevention. Ask for ZIP, pane count and a photo if needed.'
-    : customerAiReplyPrompt(task, requestedChannel, knowledgeEntries, branch, playbook, experiences, mediaPolicy);
+  const mediaPolicy = customerAiMediaPolicy(db, playbook);
+  const prompt = customerAiReplyPrompt(task, requestedChannel, knowledgeEntries, branch, playbook, experiences, mediaPolicy);
   const startedAt = Date.now();
   const completion = await fetchCustomerAiCompletion(db, {
     feature: 'customer-reply-draft',
@@ -10071,7 +10074,7 @@ async function api(req, res) {
         if (!claimActive || item.taskClaimedByUserId !== agent.id) return send(res, 409, { error: '发送前必须先由当前客服助手领取任务' });
         if (!availableChannels.includes(channel)) return send(res, 400, { error: `这条客户记录不能使用 ${channel || '所选'} 渠道；可用渠道：${availableChannels.join(', ') || '无'}` });
         if (!text) return send(res, 400, { error: '回复内容不能为空' });
-        const languageError = customerOutboundLanguageError(text);
+        const languageError = customerOutboundLanguageError(text) || filmReview.check(item, text);
         if (languageError) return send(res, 400, { error: languageError });
         if (text.length > 1600) return send(res, 400, { error: '回复内容不能超过 1600 个字符' });
         const sentAt = now.toISOString();
@@ -13558,14 +13561,14 @@ async function api(req, res) {
       return send(res, 400, { error: '图片链接不正确，请重新选择回复图片' });
     }
     if (!text && !attachment?.url) return send(res, 400, { error: 'Yelp 回复文字或图片不能为空' });
-    const languageError = customerOutboundLanguageError(text);
+    const languageError = customerOutboundLanguageError(text) || filmReview.check(item, text);
     if (languageError) return send(res, 400, { error: languageError });
     const attachmentType = String(attachment?.type || '');
     const attachmentKind = attachmentType.startsWith('video/') ? 'video' : attachmentType.startsWith('image/') ? 'image' : 'file';
     const attachmentLabel = attachmentKind === 'image' ? 'Image' : attachmentKind === 'video' ? 'Video' : 'File';
     const attachmentLine = attachment?.url ? `${attachmentLabel}: ${String(attachment.url)}` : '';
     const deliveryText = [text, attachmentLine].filter(Boolean).join('\n');
-    const deliveryLanguageError = customerOutboundLanguageError(deliveryText);
+    const deliveryLanguageError = customerOutboundLanguageError(deliveryText) || filmReview.check(item, deliveryText);
     if (deliveryLanguageError) return send(res, 400, { error: deliveryLanguageError });
     if (deliveryText.length > 5000) return send(res, 400, { error: 'Yelp 回复内容和图片链接合计不能超过 5000 个字符' });
     const requestId = `quad-yelp-${id()}`;
@@ -13630,7 +13633,7 @@ async function api(req, res) {
 
     if (!text && !attachment?.url) return send(res, 400, { error: 'Meta 私信内容不能为空' });
     if (attachment && (text || !String(attachment.type || '').startsWith('image/') || !String(attachment.url || '').startsWith(`${requestPublicBaseUrl(req)}/customer-media/`))) return send(res, 400, {error:'请选择已上传的图片，并将文字与图片分开发送'});
-    const languageError = customerOutboundLanguageError(text);
+    const languageError = customerOutboundLanguageError(text) || filmReview.check(item, text);
     if (languageError) return send(res, 400, { error: languageError });
     if (text.length > 1600) return send(res, 400, { error: 'Meta 私信内容不能超过 1600 个字符' });
     const imported = String(item.externalId || '').startsWith('meta-inbox:');
@@ -13723,7 +13726,7 @@ async function api(req, res) {
     const phoneDigits = normalizedPhone(item.phone);
     if (phoneDigits.length !== 10) return send(res, 400, { error: '客户电话格式不正确，请先填写美国 10 位手机号码' });
     if (!text && !attachments.length) return send(res, 400, { error: '短信内容或附件不能为空' });
-    const languageError = customerOutboundLanguageError(text);
+    const languageError = customerOutboundLanguageError(text) || filmReview.check(item, text);
     if (languageError) return send(res, 400, { error: languageError });
     if (text.length > 1600) return send(res, 400, { error: '短信内容不能超过 1600 个字符' });
     const to = `+1${phoneDigits}`;

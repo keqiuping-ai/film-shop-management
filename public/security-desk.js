@@ -101,12 +101,13 @@
     .qs-desk .qs-list{margin:14px 20px;max-height:45vh;overflow:auto}.qs-desk .qs-row{display:block;width:100%;text-align:left;margin:0 0 7px;border:1px solid #d1e3df;padding:15px}
     .qs-desk .qs-row:hover{border-color:#188573}.qs-row div{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px}.qs-desk .qs-row small{color:#54736c}.qs-desk .qs-row p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:5px 0 0;color:#294540}
     .qs-desk .qs-help,.qs-desk .qs-empty{margin:18px 22px;color:#46675e;font-size:14px}
-    </style><div class="qs-head"><button class="qs-close">关闭</button><b>防侵入膜</b><div>拉斯维加斯当地时间（PT） · 近14天含今天</div><div class="qs-links"></div></div><div class="qs-tabs qs-period"></div><div class="qs-tabs qs-source"></div><div class="qs-list"></div><p class="qs-help">「历史」含时间未知的记录。已同步的广告消息和住宅膜咨询在这里跟进。补录的私信请点原始对话回复。客户备注可加 #住宅膜 手动归类。</p>`;
+    </style><div class="qs-head"><button class="qs-close">关闭</button><b>防侵入膜</b><div>拉斯维加斯当地时间（PT） · 近14天含今天</div><div class="qs-links"></div></div><div class="qs-tabs qs-period"></div><div class="qs-tabs qs-source"></div><div class="qs-list"></div><p class="qs-help">模拟画面不是实测。不要承诺防盗、防弹、抗击次数、具体时长或保险赔付。签约前核对报价及安装资质。事故转主管。「历史」含时间未知的记录。已同步的广告消息和住宅膜咨询在这里跟进。补录的私信请点原始对话回复。客户备注可加 #住宅膜 手动归类。</p>`;
     panel.querySelector('.qs-close').onclick=close;
     panel.oncancel=close;
     const links=panel.querySelector('.qs-links');
     function link(label,url){const l=make('a',label);l.href=url;l.target='_blank';l.rel='noopener noreferrer';links.append(l)}
     link('打开客户咨询页 ↗',website);
+    link('安装前确认书 · 律师审阅稿 ↗','/security/pre-installation-review.pdf');
     if(a.site){const b=make('button','网站专属收件箱');b.onclick=()=>{close();window.WebsiteStaff.open('',true)};links.append(b)}
     if(a.social)link('Meta 原始私信 ↗',meta);
     for(const label of ['近14天','历史','全部日期']){
