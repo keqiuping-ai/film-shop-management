@@ -9618,12 +9618,28 @@ function installExternalReplyComposer(footer, original) {
       <button type="button" class="btn primary" disabled>${lang === 'zh' ? '发送英文' : 'Send English'}</button>
       <button type="button" class="btn" disabled>${lang === 'zh' ? '复制英文' : 'Copy English'}</button>
       <a class="btn" target="_blank" rel="noopener noreferrer">${lang === 'zh' ? '打开原始对话 · ' : 'Open chat · '}${platform}</a>
+      <button type="button" class="btn" data-check-reply>${lang === 'zh' ? '检查连接' : 'Check connection'}</button>
       <span role="status"></span>
     </div>`;
   footer.querySelector('a').href = original;
   const output = footer.querySelector('#externalEnglishReply');
   const [send, copy] = footer.querySelectorAll('button');
   const status = footer.querySelector('[role=status]');
+  const check = footer.querySelector('[data-check-reply]');
+  check.addEventListener('click', async () => {
+    const {collection, item} = activeCustomerWorkspaceItem();
+    if (!item || customerMessageSending) return;
+    check.disabled = true;
+    status.textContent = lang === 'zh' ? '正在检查原始会话…' : 'Checking conversation…';
+    try {
+      await api('/api/meta/check-reply', {method:'POST', body:JSON.stringify({collection, id:item.id}), timeoutMs:65000});
+      status.textContent = lang === 'zh' ? '已核对收件人和原始消息，可以尝试发送。' : 'Recipient verified.';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      check.disabled = false;
+    }
+  });
   send.addEventListener('click', async () => {
     const text = output.value.trim();
     const {collection, item} = activeCustomerWorkspaceItem();
@@ -9681,7 +9697,7 @@ function scheduleReplyTranslation(event) {
   if (external) {
     const output = external.querySelector('#externalEnglishReply');
     output.value = isEnglishReply(text) && !event.isComposing ? text : '';
-    external.querySelectorAll('button').forEach(button => { button.disabled = !output.value || customerMessageSending; });
+    external.querySelectorAll('button:not([data-check-reply])').forEach(button => { button.disabled = !output.value || customerMessageSending; });
     status.textContent = '';
   }
   if (event.type === 'input') clearCustomerReplyTranslation();
@@ -9713,7 +9729,7 @@ async function translateCustomerReplyChineseToEnglish(automatic = false) {
     const external = input.closest('.prospect-external-reply');
     if (external) {
       external.querySelector('#externalEnglishReply').value = result.englishText;
-      external.querySelectorAll('button').forEach(button => { button.disabled = customerMessageSending; });
+      external.querySelectorAll('button:not([data-check-reply])').forEach(button => { button.disabled = customerMessageSending; });
       external.querySelector('[role=status]').textContent = '';
       return;
     }

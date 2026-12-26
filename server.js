@@ -7060,14 +7060,23 @@ async function resolveImportedInboxRecipient(db, item) {
     const response = await fetch(`${config.graphBaseUrl}/${encodeURIComponent(config.graphVersion)}/${path}?${params}`,
       {signal: AbortSignal.timeout(10000)});
     const body = await response.json();
-    if (!response.ok || body.error) throw new Error('Meta 无法读取原始会话，请检查私信授权或在原始对话发送。');
+    if (!response.ok || body.error) {
+      const code = Number(body.error?.code) || response.status;
+      const subcode = Number(body.error?.error_subcode) || 0;
+      const stage = path.endsWith('/conversations') ? '读取会话列表' : '核对客户消息';
+      const reason = code === 190 ? '主页授权已失效' : code === 10 || code === 200 ? '缺少主页私信权限'
+        : code === 100 ? '主页编号或查询参数无效' : 'Meta 拒绝请求';
+      const error = new Error(`Meta ${stage}失败：${reason}（${code}${subcode ? '/' + subcode : ''}）`);
+      error.inboxDiagnostic = true;
+      throw error;
+    }
     return body;
   }
   const matches = [];
   let after = '';
   for (let page = 0; page < 3; page++) {
     const list = await readGraph(pageId + '/conversations', 'id,participants',
-      {platform: instagram ? 'instagram' : 'messenger', limit:'100', ...(after ? {after} : {})});
+      {...(instagram ? {platform:'instagram'} : {}), limit:'100', ...(after ? {after} : {})});
     for (const conversation of list.data || []) {
       for (const person of conversation.participants?.data || []) {
         const handle = instagram ? person.username : person.name;
@@ -7080,13 +7089,13 @@ async function resolveImportedInboxRecipient(db, item) {
     after = list.paging.cursors?.after;
     if (!after || page === 2) throw new Error(unavailable);
   }
-  if (matches.length !== 1) throw new Error(unavailable);
+  if (matches.length !== 1) throw new Error(matches.length ? '存在同名客户，无法唯一核对原始对话。' : '该主页的近期会话中没找到此客户，请核对原始对话。');
   const {conversation, person} = matches[0];
   const history = await readGraph(encodeURIComponent(conversation.id) + '/messages', 'from,message,created_time', {limit:'25'});
   const verified = history.data?.some(row => String(row.from?.id) === String(person.id)
     && String(row.message || '').trim() === String(inbound.text).trim()
     && Math.abs(Date.parse(row.created_time) - Date.parse(inbound.timestamp)) < 60000);
-  if (!verified) throw new Error(unavailable);
+  if (!verified) throw new Error('客户消息内容或时间与原始对话不符，已停止发送。');
   return {metaPsid:String(person.id), externalBusinessId:pageId, metaPlatform: instagram ? 'instagram' : 'facebook'};
 }
 
@@ -13623,7 +13632,8 @@ async function api(req, res) {
     return send(res, 200, { ok: true, requestId, data: sanitizeDbForUser(db, user) });
   }
 
-  if (req.method === 'POST' && url.pathname === '/api/meta/send') {
+  if (req.method === 'POST' && ['/api/meta/send', '/api/meta/check-reply'].includes(url.pathname)) {
+    const checkOnly = url.pathname === '/api/meta/check-reply';
     if (!canAccess(user, 'prospectsEdit')) return send(res, 403, { error: '没有发送 Meta 私信的权限' });
     const body = await readBody(req);
     const collection = String(body.collection || '').trim();
@@ -13636,22 +13646,23 @@ async function api(req, res) {
     const requiredChannel = customerServiceRequiredReplyChannel(item);
     if (requiredChannel && requiredChannel !== 'meta') return send(res, 409, { error: `客户最后通过 ${requiredChannel === 'sms' ? '手机短信' : 'Yelp'} 联系，请继续使用原通道回复` });
 
-    if (!text && !attachment?.url) return send(res, 400, { error: 'Meta 私信内容不能为空' });
+    if (!checkOnly && !text && !attachment?.url) return send(res, 400, { error: 'Meta 私信内容不能为空' });
     if (attachment && (text || !String(attachment.type || '').startsWith('image/') || !String(attachment.url || '').startsWith(`${requestPublicBaseUrl(req)}/customer-media/`))) return send(res, 400, {error:'请选择已上传的图片，并将文字与图片分开发送'});
     const languageError = customerOutboundLanguageError(text) || filmReview.check(item, text);
     if (languageError) return send(res, 400, { error: languageError });
     if (text.length > 1600) return send(res, 400, { error: 'Meta 私信内容不能超过 1600 个字符' });
     const imported = String(item.externalId || '').startsWith('meta-inbox:');
-    if (imported && (attachment || !/[a-z]/i.test(text))) return send(res, 400, {error:'请先确认英文译文'});
+    if (!checkOnly && imported && (attachment || !/[a-z]/i.test(text))) return send(res, 400, {error:'请先确认英文译文'});
     if (!imported && !metaPsidFromItem(item)) return send(res, 400, {error:'缺少 Meta 私信收件人'});
     let target = item;
     if (imported) {
       try {
         target = await resolveImportedInboxRecipient(db, item);
       } catch (error) {
-        return send(res, 409, {error: error.message.includes('原始对话') ? error.message : '无法连接 Meta，请在原始对话发送。'});
+        return send(res, 409, {error: error.inboxDiagnostic || error.message.includes('原始对话') || error.message.includes('已停止发送') ? error.message : '无法连接 Meta，请在原始对话发送。'});
       }
     }
+    if (checkOnly) return send(res, 200, {ok:true, verified:true});
     const sent = attachment ? await sendMetaMessengerImage(db, target, attachment.url) : await sendMetaMessengerReply(db, target, text);
     if (imported) item.metaPlatform = target.metaPlatform;
     const now = new Date().toISOString();
