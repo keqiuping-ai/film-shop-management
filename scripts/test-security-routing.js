@@ -1,10 +1,12 @@
 const assert = require('node:assert/strict');
-const { matches, adId, findAds } = require('../public/security-routing');
-for(const [index, code] of ['120251552997240061','120251553048500061','120251561342660061','120251602105230061','120251602137090061','120251602145540061','120251602411670061','120251602434240061','120251602444050061'].entries()){
+const { survey, matches, adId, findAds } = require('../public/security-routing');
+for(const [index, code] of ['120251552997240061','120251553048500061','120251561342660061','120251602105230061','120251602137090061','120251602145540061','120251602411670061','120251602434240061','120251602444050061','120251602513490061','120251602520300061','120251602523340061'].entries()){
   const referral={ad_id:code};
   for(const event of [{referral},{message:{referral}},{postback:{referral}}]){
     assert.equal(adId(event),code);
-    assert.equal(findAds({rawPayload:{firstMessagingEvent:event}}),['A','B','C','A2','D','E','I','G','H'][index]);
+    assert.equal(survey({rawPayload:{firstMessagingEvent:event}}), index>=9);
+    assert.equal(survey({homeSecurityAd:code}), index>=9);
+    assert.equal(findAds({rawPayload:{firstMessagingEvent:event}}),['A','B','C','A2','D','E','I','G','H','I2','H2','G2'][index]);
   }
   assert.ok(matches({rawPayload:{webhookChange:referral}}));
   assert.ok(matches({homeSecurityAd:code,need:'How much?'}));

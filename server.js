@@ -4769,7 +4769,10 @@ function metaSettingsStatus(db, req = null) {
 async function createCustomerAiReplyDraft(db, row, requestedChannel = '') {
   if (securityRouting.matches(row.item)) {
     const inbound = customerAiAutoReplyLatestInbound(row.item);
-    const draft = normalizeCustomerAiDraft(filmReview.draft(inbound?.text || row.item.need));
+    const review = filmReview.draft(inbound?.text || row.item.need);
+    const draft = normalizeCustomerAiDraft(securityRouting.survey(row.item) && review.riskLevel !== 'high'
+      ? { disposition: 'no_reply_needed', note: '市场调研投票。不报价、不收款、不安排施工、不电话营销。其他问题交人工审核。' }
+      : review);
     return { provider: 'film-review', model: 'manual-review-v1', durationMs: 0, draft, knowledgeEntryIds: [], experienceIds: [] };
   }
   const task = safeCustomerServiceTask(row);
@@ -7810,7 +7813,7 @@ function customerNurtureCandidateRows(db, filters = {}, diagnostics = null) {
   });
   for (const collection of ['customerConversations', 'prospects']) {
     for (const item of (db[collection] || [])) {
-      if (!item || item.deletedAt || item.marketingOptOutAt) continue;
+      if (!item || item.deletedAt || item.marketingOptOutAt || securityRouting.survey(item)) continue;
       stats.scanned += 1;
       if (customerNurtureConverted(db, item, collection)) { stats.excluded.converted += 1; continue; }
       if (['无效', '暂时无需回复'].includes(String(item.status || ''))) { stats.excluded.inactiveStatus += 1; continue; }
