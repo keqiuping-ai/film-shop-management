@@ -2773,3 +2773,9 @@ body.image-preview-active { overflow: hidden; }
   .prospect-workspace-sidebar .prospect-sidebar-actions { position:static; }
   .prospect-external-reply { padding:8px 12px; }
 }
+
+.prospect-external-reply { min-width:0; max-height:48vh; overflow-y:auto; }
+.prospect-external-reply textarea { display:block; width:100%; margin:8px 0; resize:vertical; }
+.external-reply-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.external-reply-actions span { font-size:14px; color:var(--muted); }
+#externalEnglishReply { background:#f1f8fa; color:#173d4b; }

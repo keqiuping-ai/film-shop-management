@@ -1254,7 +1254,10 @@ async function sync(options = {}) {
       if (retainedVisibleMessageSnapshot) void refreshInternalMessages();
     }
     const refreshedReplyInput = document.getElementById('prospectReplyInput');
-    if (refreshedReplyInput && liveReplyRevision === prospectReplyRevision) refreshedReplyInput.value = liveReplyDraft;
+    if (refreshedReplyInput && liveReplyRevision === prospectReplyRevision && refreshedReplyInput.value !== liveReplyDraft) {
+      refreshedReplyInput.value = liveReplyDraft;
+      scheduleReplyTranslation({target: refreshedReplyInput});
+    }
     if (refreshedReplyInput && liveReplyHadFocus && liveReplyRevision === prospectReplyRevision) refreshedReplyInput.focus();
     startAutoSync();
     startRealtimeSync();
@@ -9327,7 +9330,9 @@ function renderProspectWorkspace() {
     footer.replaceChildren();
     footer.className = 'prospect-external-reply';
     const original = window.QuadSecurity?.original?.(item);
-    if (original) {
+    if (original && hasPerm('prospectsEdit')) {
+      installExternalReplyComposer(footer, original);
+    } else if (original) {
       const link = document.createElement('a');
       link.className = 'btn primary';
       link.href = original;
@@ -9342,6 +9347,11 @@ function renderProspectWorkspace() {
   const agentDraftInput = document.getElementById('prospectReplyInput');
   if (agentDraftInput && !agentDraftInput.value && item.agentReplyDraft?.text && !customerAiDraftHasFactMismatch(item.agentReplyDraft)) agentDraftInput.value = customerAiCustomerFacingText(item.agentReplyDraft.text);
   updateProspectReplyChannel();
+  if (agentDraftInput) {
+    agentDraftInput.addEventListener('input', scheduleReplyTranslation);
+    agentDraftInput.addEventListener('compositionend', scheduleReplyTranslation);
+    scheduleReplyTranslation({target: agentDraftInput});
+  }
   workspace.querySelectorAll('.prospect-workspace-sidebar input, .prospect-workspace-sidebar textarea, .prospect-workspace-sidebar select')
     .forEach(control => {
       control.addEventListener('input', () => captureProspectWorkspaceDraft(true));
@@ -9554,7 +9564,7 @@ function insertProspectReplyText(text) {
 }
 
 function customerReplyContainsChinese(value) {
-  return /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/u.test(String(value || ''));
+  return /\p{Script=Han}/u.test(String(value || ''));
 }
 
 function updateCustomerReplyLanguageGuard() {
@@ -9567,7 +9577,7 @@ function updateCustomerReplyLanguageGuard() {
   if (warning) {
     warning.classList.toggle('hidden', !blocked);
     warning.textContent = lang === 'zh'
-      ? '检测到中文：为防止误发，当前不能发送。请先点击“中英AI翻译”，确认输入框已变成英文。'
+      ? '中文已锁定，系统会自动翻译。请确认英文后再发送。'
       : 'Chinese text detected. Sending is blocked until the reply is translated to English.';
   }
   return blocked;
@@ -9598,30 +9608,107 @@ function setCustomerReplyAiBusy(busy, mode = '') {
   }
 }
 
-async function translateCustomerReplyChineseToEnglish() {
+function installExternalReplyComposer(footer, original) {
+  const platform = original.includes('IG_MESSAGE') ? 'Instagram' : 'Messenger';
+  footer.innerHTML = `
+    <label for="prospectReplyInput">${lang === 'zh' ? '输入中文，自动翻译成英文' : 'Type in Chinese for automatic translation'}</label>
+    <textarea id="prospectReplyInput" rows="3" maxlength="3000" oninput="prospectReplyRevision += 1"></textarea>
+    <textarea id="externalEnglishReply" rows="3" readonly aria-label="English" placeholder="${lang === 'zh' ? '英文译文' : 'English translation'}"></textarea>
+    <div class="external-reply-actions">
+      <button type="button" class="btn primary" disabled>${lang === 'zh' ? '复制英文' : 'Copy English'}</button>
+      <a class="btn" target="_blank" rel="noopener noreferrer">${lang === 'zh' ? '打开原始对话 · ' : 'Open chat · '}${platform}</a>
+      <span role="status"></span>
+    </div>`;
+  footer.querySelector('a').href = original;
+  const output = footer.querySelector('#externalEnglishReply');
+  const copy = footer.querySelector('button');
+  const status = footer.querySelector('[role=status]');
+  copy.addEventListener('click', async () => {
+    const text = output.value.trim();
+    if (copy.disabled || !isEnglishReply(text) || !hasPerm('prospectsEdit')) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (output.value.trim() === text) status.textContent = lang === 'zh' ? '已复制英文，请在原始对话中粘贴并发送。' : 'Paste and send in the original chat.';
+    } catch {
+      if (output.value.trim() !== text) return;
+      output.select();
+      status.textContent = lang === 'zh' ? '请手动复制选中的英文。' : 'Copy the selected English text manually.';
+    }
+  });
+}
+
+function isEnglishReply(text) {
+  return /[a-z]/i.test(text) && !customerReplyContainsChinese(text);
+}
+
+let replyTranslationTimer;
+function scheduleReplyTranslation(event) {
+  const input = event.target;
+  clearTimeout(replyTranslationTimer);
+  const text = input.value.trim();
+  const external = input.closest('.prospect-external-reply');
+  const status = external?.querySelector('[role=status]');
+  if (external) {
+    const output = external.querySelector('#externalEnglishReply');
+    output.value = isEnglishReply(text) && !event.isComposing ? text : '';
+    external.querySelector('button').disabled = !output.value;
+    status.textContent = '';
+  }
+  if (event.type === 'input') clearCustomerReplyTranslation();
+  updateCustomerReplyLanguageGuard();
+  if (event.isComposing || !customerReplyContainsChinese(text) || !hasPerm('prospectsEdit')) return;
+  if (status) status.textContent = lang === 'zh' ? '正在翻译…' : 'Translating…';
+  replyTranslationTimer = setTimeout(() => {
+    if (input.isConnected && input.value.trim() === text) void translateCustomerReplyChineseToEnglish(true);
+  }, 850);
+}
+
+async function translateCustomerReplyChineseToEnglish(automatic = false) {
   const input = document.getElementById('prospectReplyInput');
   const sourceText = String(input?.value || '').trim();
   if (!sourceText) return alert(lang === 'zh' ? '请先在下面的回复框输入中文。' : 'Enter the Chinese reply first.');
-  if (customerReplyAiBusy) return alert(lang === 'zh' ? 'AI 正在处理上一项请求，请稍候。' : 'AI is still processing the previous request.');
-  setCustomerReplyAiBusy(true, 'translate');
+  if (customerReplyAiBusy && !automatic) return alert(lang === 'zh' ? 'AI 正在处理上一项请求，请稍候。' : 'AI is still processing the previous request.');
+  clearTimeout(replyTranslationTimer);
+  const revision = prospectReplyRevision;
+  const current = () => input.isConnected && input.value.trim() === sourceText && revision === prospectReplyRevision;
+  if (!automatic) setCustomerReplyAiBusy(true, 'translate');
   try {
     const result = await api('/api/customer-ai/translate-reply', {
       method: 'POST',
       body: JSON.stringify({ text: sourceText }),
       timeoutMs: 80_000
     });
+    if (!current()) return;
+    if (!isEnglishReply(result.englishText || '')) throw new Error(lang === 'zh' ? '翻译未生成纯英文，请重试。' : 'Please retry the translation.');
+    const external = input.closest('.prospect-external-reply');
+    if (external) {
+      external.querySelector('#externalEnglishReply').value = result.englishText;
+      external.querySelector('button').disabled = false;
+      external.querySelector('[role=status]').textContent = '';
+      return;
+    }
     const preview = document.getElementById('prospectManualTranslation');
     if (preview) {
       preview.classList.remove('hidden');
       preview.innerHTML = `<div><strong>${lang === 'zh' ? '中文原文' : 'Chinese original'}</strong><p>${escapeHtml(result.chineseText || sourceText)}</p></div><div><strong>${lang === 'zh' ? '英文发送内容' : 'English to send'}</strong><p>${escapeHtml(result.englishText || '')}</p></div><button type="button" onclick="clearCustomerReplyTranslation()" aria-label="${lang === 'zh' ? '关闭中英文对照' : 'Close translation preview'}">×</button>`;
     }
     input.value = result.englishText || '';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.focus();
+    prospectReplyRevision += 1;
+    scheduleReplyTranslation({target: input});
+    if (!automatic) input.focus();
   } catch (error) {
-    alert(error.message);
+    if (!current()) return;
+    const status = input.closest('.prospect-external-reply')?.querySelector('[role=status]');
+    if (status) {
+      status.textContent = lang === 'zh' ? '翻译失败，请修改内容或重试。' : 'Translation failed. Retry.';
+      const retry = document.createElement('button');
+      retry.className = 'btn';
+      retry.textContent = lang === 'zh' ? '重试' : 'Retry';
+      retry.onclick = () => scheduleReplyTranslation({target: input});
+      status.append(retry);
+    } else alert(error.message);
   } finally {
-    setCustomerReplyAiBusy(false);
+    if (!automatic) setCustomerReplyAiBusy(false);
   }
 }
 
@@ -10042,7 +10129,7 @@ async function prepareWrapReplyImage(row) {
   return row.attachment;
 }
 async function sendProspectMessage() {
-  if (customerMessageSending) return;
+  if (customerMessageSending || document.getElementById('externalEnglishReply')) return;
   const key = wrapReplyKey();
   const row = !prospectPendingAttachment ? (wrapReplyQueues.get(key) || [])[0] : null;
   const channel = document.getElementById('prospectReplyChannel')?.value || 'sms';
@@ -10328,6 +10415,7 @@ async function sendProspectMessageCore() {
   const button = document.getElementById('prospectSendSmsButton');
   const channel = document.getElementById('prospectReplyChannel')?.value || 'sms';
   const text = String(input?.value || '').trim();
+  if (document.getElementById('externalEnglishReply')) return;
   if (customerReplyContainsChinese(text)) {
     updateCustomerReplyLanguageGuard();
     input?.focus();

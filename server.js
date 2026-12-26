@@ -4450,7 +4450,7 @@ async function translateCustomerReplyChineseToEnglish(db, chineseText) {
     maxCompletionTokens: 700
   });
   const englishText = String(parseAiBossDraft(completion.content)?.englishText || '').trim().slice(0, 3000);
-  if (!englishText) throw new Error('AI 没有生成英文，请稍后重试');
+  if (!/[a-z]/i.test(englishText) || containsChineseCharacters(englishText)) throw new Error('AI 没有生成纯英文，请稍后重试');
   return { chineseText: sourceText, englishText, model: completion.model, provider: completion.provider };
 }
 
@@ -7262,7 +7262,7 @@ function normalizedPhone(value) {
 }
 
 function containsChineseCharacters(value) {
-  return /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/u.test(String(value || ''));
+  return /\p{Script=Han}/u.test(String(value || ''));
 }
 
 function customerOutboundLanguageError(text) {
