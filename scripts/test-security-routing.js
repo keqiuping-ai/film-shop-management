@@ -25,3 +25,11 @@ const poll={homeSecurityAd:'120251602561090061'};
 for(const msg of ['Yes, call me (702) 555-0101','7025550101 Yes, call me','+1 702-555-0101'])assert.equal(researchPhone(poll,msg),'+17025550101');
 for(const msg of ['do not call me 7025550101','no','7025550101 7025550102'])assert.equal(researchPhone(poll,msg),'');
 assert.equal(researchPhone({},'7025550101'),'');
+
+for(const key of ['lead','webhookChange']){
+ const record={rawPayload:{[key]:{ad_id:'120251606758320061'}}};
+ assert.equal(findAds(record),'G4');
+ assert.equal(survey(record),true);
+ assert.equal(matches(record),true);
+}
+assert.equal(survey({rawPayload:{lead:{ad_id:'other'}}}),false);

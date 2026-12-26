@@ -1,13 +1,13 @@
 (() => {
   'use strict';
-  const ads = new Map([['120251602561090061','I3'],['120251602572770061','H3'],['120251602574270061','G3'],['120251602513490061','I2'],['120251602520300061','H2'],['120251602523340061','G2'],['120251602411670061','I'],['120251602434240061','G'],['120251602444050061','H'],['120251552997240061','A'],['120251602105230061','A2'],['120251602137090061','D'],['120251602145540061','E'],['120251553048500061','B'],['120251561342660061','C']]);
+  const ads = new Map([['120251606758320061','G4'],['120251602561090061','I3'],['120251602572770061','H3'],['120251602574270061','G3'],['120251602513490061','I2'],['120251602520300061','H2'],['120251602523340061','G2'],['120251602411670061','I'],['120251602434240061','G'],['120251602444050061','H'],['120251552997240061','A'],['120251602105230061','A2'],['120251602137090061','D'],['120251602145540061','E'],['120251553048500061','B'],['120251561342660061','C']]);
   const adId = event => [event?.referral,event?.postback?.referral,event?.message?.referral]
     .map(r=>String(r?.ad_id||'')).find(id=>ads.has(id));
   const findAds = row => {
     const event=row.rawPayload?.firstMessagingEvent;
     return ads.get(String(row.homeSecurityAd || row.rawPayload?.lead?.ad_id || row.rawPayload?.webhookChange?.ad_id || event?.referral?.ad_id || event?.postback?.referral?.ad_id || event?.message?.referral?.ad_id || ''));
   };
-  const survey = row => !!row && ['G2','H2','I2','G3','H3','I3'].includes(findAds(row));
+  const survey = row => !!row && ['G2','H2','I2','G3','H3','I3','G4'].includes(findAds(row));
   function researchPhone(row,text) {
     if(!row || !['G3','H3','I3'].includes(findAds(row))) return '';
     const m=String(text||'').trim().match(/^(?:yes[,! .]*call me[.:,!\s-]*)?(?:phone[:\s]*)?(?:\+?1[ .-]?)?\(?([2-9]\d\d)\)?[ .-]?([2-9]\d\d)[ .-]?(\d{4})(?:[\s.,!-]+yes[,! .]*call me)?[.!\s]*$/i);
