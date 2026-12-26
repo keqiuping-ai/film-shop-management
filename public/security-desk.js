@@ -45,7 +45,9 @@
     const social=a.social ? window.allCustomerCenterRows().filter(r=>r.status!=='无效'&&matches(r)).map(r=>{
       const ms=(r.conversationMessages||[]).filter(m=>m.direction==='inbound'||m.speaker==='customer');
       const latest=ms.filter(m=>Number.isFinite(stamp(m.timestamp))).sort((x,y)=>stamp(y.timestamp)-stamp(x.timestamp))[0];
-      return {id:r.id,collection:r._collection,original:original(r),name:r.customer || '客户',channel:(original(r)?(original(r).includes('IG_MESSAGE')?'Instagram':'Messenger'):(r.source||'客户中心'))+(findAds(r)?' · '+findAds(r)+(window.QuadSecurityRouting.survey?.(r)?' 调研 · 不接单':''):''),updated:latest?.timestamp||r.date||r.sourceUpdatedAt,fallback:!latest,unread:r.newCustomer?1:0,preview:latest?.text||ms.at(-1)?.text||r.need};
+      const answer=latest?.text||'';
+      const requested=window.QuadSecurityRouting.researchPhone?.(r,answer) && /yes[,! .]*call me/i.test(answer);
+      return {id:r.id,collection:r._collection,original:original(r),name:r.customer || '客户',channel:(original(r)?(original(r).includes('IG_MESSAGE')?'Instagram':'Messenger'):(r.source||'客户中心'))+(findAds(r)?' · '+findAds(r)+(window.QuadSecurityRouting.survey?.(r)?(requested?' 调研回电申请 · 核实后仅回访一次 · 不接单':' 调研 · 不接单'):''):''),updated:latest?.timestamp||r.date||r.sourceUpdatedAt,fallback:!latest,unread:r.newCustomer?1:0,preview:latest?.text||ms.at(-1)?.text||r.need};
     }) : [];
     return web.concat(social).sort((x,y)=>Number(!!y.unread)-Number(!!x.unread)||(stamp(y.updated)||0)-(stamp(x.updated)||0));
   }

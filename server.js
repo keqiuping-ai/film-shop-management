@@ -7010,6 +7010,8 @@ async function processMetaMessagingPayload(db, payload, config) {
         if (securityAd) {
           match.item.homeSecurityAd = securityAd;
         }
+        const pollPhone = securityRouting.researchPhone(match.item, message.text);
+        if (pollPhone && !String(match.item.phone || '').trim()) match.item.phone = pollPhone;
         creditCustomerAiExperienceReply(db, match.item, (match.item.conversationMessages || []).at(-1));
         enrichCustomerIdentity(db, match.item);
         customerNurtureMarkInbound(db, match.collection, match.item, text, new Date().toISOString(), 'meta');
