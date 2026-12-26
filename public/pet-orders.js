@@ -181,8 +181,8 @@
         if (key === 'paid' || key === 'netCents') item.classList.add('qp-green');
         orders.append(item);
       }
-      if (!demo) orders.append(muted(t('订单包含未同意统计的客户。取消返回和待付款可重叠，不能据此判断扣款失败或客户在 Stripe 的哪一栏停下。',
-        'Orders include visitors who declined analytics. Cancellations can overlap unpaid orders. Neither shows a card decline or the last Stripe field.')));
+      if (!demo) orders.append(muted(t('建单和结账链接按订单计，包含未同意统计的访问，也可能包含自动请求，不能当作真人数。取消返回和待付款可重叠，无法据此判断拒付或退出原因。',
+        'Orders and Stripe links count orders, including visits without analytics consent and possible automated requests. They cannot confirm unique buyers. Cancellations can overlap unpaid orders. Neither shows a card decline or why someone left.')));
       grid.append(visits,orders);
       const top = group(node('strong',null,t('商品页响应 ','Page responses ') + measured(active.responses)),
         node('strong',null,t('页面运行 ','Store loads ') + measured(active.loads)),
