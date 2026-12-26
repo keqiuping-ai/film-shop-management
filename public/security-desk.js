@@ -41,7 +41,7 @@
     return diff>=0 && diff<14;
   }
   function leads(a) {
-    const web=a.site ? (window.WebsiteStaff?.securityRows?.() || []).map(r=>({...r,channel:'网站',site:true})) : [];
+    const web=a.site ? (window.WebsiteStaff?.securityRows?.() || []).map(r=>({...r,channel:r.callback?'A · 同意回电 · '+r.callback.time+' PT · ZIP '+r.callback.zip:'网站',site:true})) : [];
     const social=a.social ? window.allCustomerCenterRows().filter(r=>r.status!=='无效'&&matches(r)).map(r=>{
       const ms=(r.conversationMessages||[]).filter(m=>m.direction==='inbound'||m.speaker==='customer');
       const latest=ms.filter(m=>Number.isFinite(stamp(m.timestamp))).sort((x,y)=>stamp(y.timestamp)-stamp(x.timestamp))[0];
@@ -61,7 +61,7 @@
     signature=key;
     const list=panel.querySelector('.qs-list');
     list.replaceChildren();
-    const visible=items.filter(r=>(period==='全部日期'||(recent(r,today)?period==='近14天':period==='历史'))&&(filter==='全部'||(filter==='网站'&&r.site)||(filter==='客户中心'&&!r.site)||(filter==='未读'&&r.unread)));
+    const visible=items.filter(r=>(period==='全部日期'||(recent(r,today)?period==='近14天':period==='历史'))&&(filter==='全部'||(filter==='网站'&&r.site)||(filter==='回电'&&r.callback)||(filter==='客户中心'&&!r.site)||(filter==='未读'&&r.unread)));
     for(const r of visible){
       const btn=make('button','','qs-row');
       const head=make('div','');
@@ -75,6 +75,11 @@
         else window.openProspectWorkspace(r.collection,r.id,!window.hasPerm('prospectsEdit'));
       };
       list.append(btn);
+      if(r.callback?.consent && /^\+1\d{10}$/.test(r.callback.phone)){
+        const tel=make('a','拨打 '+r.callback.phone);
+        tel.href='tel:'+r.callback.phone;
+        list.append(tel);
+      }
       if(r.original){
         const link=make('a','打开 '+r.name+' 的 Meta 原始对话 ↗');
         link.href=r.original;link.target='_blank';link.rel='noopener noreferrer';list.append(link);
@@ -107,7 +112,7 @@
     for(const label of ['近14天','历史','全部日期']){
       const b=make('button',label);b.dataset.qs=label;b.onclick=()=>{period=label;sync()};panel.querySelector('.qs-period').append(b)
     }
-    for(const label of ['全部','未读',...(a.site?['网站']:[]),...(a.social?['客户中心']:[])]){
+    for(const label of ['全部','未读',...(a.site?['网站','回电']:[]),...(a.social?['客户中心']:[])]){
       const b=make('button',label);b.dataset.qs=label;b.onclick=()=>{filter=label;sync()};panel.querySelector('.qs-source').append(b)
     }
     document.body.append(panel);panel.showModal();show(a,leads(a));

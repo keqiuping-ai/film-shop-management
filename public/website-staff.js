@@ -549,7 +549,7 @@
   }
   window.WebsiteStaff = { open, updateAccess,
     securityRows: () => canAccess() && currentUser()?.id === accountId
-      ? rows.filter(isSecurity).map(r => ({id:r.id,name:r.name,unread:unread(r),preview:r.messages.at(-1)?.text,updated:r.updatedAt})) : []
+      ? rows.filter(isSecurity).map(r => ({id:r.id,name:r.name,callback:r.callback,unread:unread(r),preview:r.messages.at(-1)?.text,updated:r.updatedAt})) : []
   };
   updateAccess();
   setInterval(() => {
