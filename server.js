@@ -5946,6 +5946,8 @@ function normalizeProspectInput(input, fallback = {}) {
 }
 
 function findProspectDuplicate(prospects, candidate) {
+  const research = candidate?.rawPayload?.lead?.form_id === securityForms.form;
+  prospects = (prospects || []).filter(r=>(r.rawPayload?.lead?.form_id===securityForms.form)===research);
   const phone = customerIdentity.phoneKey(candidate?.phone);
   if (phone) {
     const samePhone = (prospects || []).find(item => customerIdentity.phoneKey(item.phone) === phone);
@@ -16190,6 +16192,46 @@ function startPetLeadSms() {
   } catch { console.warn('Pet lead SMS inactive: queue unavailable.'); }
 }
 
+const securityForms = require('./lib/security-form-sync');
+function startSecurityFormSync() {
+  if (!configuredMetaPageIds().length) return;
+  let busy=false;
+  const run=async()=>{
+    if(busy) return;
+    busy=true;
+    try {
+      const db=readDb();
+      const rows=db.customerConversations.filter(r=>securityRouting.findAds(r)==='G4');
+      console.log('Security desk stored / named with phone / Home / Business / distinct phones',
+        rows.length,rows.filter(r=>r.customer && customerIdentity.phoneKey(r.phone)).length,
+        rows.filter(r=>/\bHome\b/i.test(r.need)).length,rows.filter(r=>/\bBusiness\b/i.test(r.need)).length,
+        new Set(rows.map(r=>customerIdentity.phoneKey(r.phone)).filter(Boolean)).size);
+      const config=metaMessengerConfig(db);
+      if(!config.pageAccessToken) return console.warn('Security form authorization missing');
+      const token=await resolveMetaPageAccessToken(config,securityForms.page);
+      await securityForms.pull(config,token,metaGraphAccessParams,leads=>{
+        // Fetch first, then perform a synchronous read/merge/write on fresh data.
+        const current=readDb();
+        const items=leads.map(lead=>metaLeadToCustomerConversation(lead,{page_id:securityForms.page,form_id:securityForms.form,created_time:lead.created_time}))
+          .filter(item=>!current.customerConversations.some(r=>r.externalId===item.externalId ||
+            (r.rawPayload?.lead?.form_id===securityForms.form && r.rawPayload.lead.leads_center_id &&
+             Date.parse(r.sourceCreatedAt)===Date.parse(item.sourceCreatedAt) && item.phone && customerIdentity.phoneKey(r.phone)===customerIdentity.phoneKey(item.phone))));
+        console.log('Security form fetched / pending',leads.length,items.length);
+        if(!items.length) return;
+        const result=importCustomerConversations(current,{id:'security-form-sync',name:'Meta Security Form',role:'importer',importOnly:true},
+          {source:'Meta / Facebook',importSource:'security-form-sync',items});
+        if(result.imported || result.updated) {
+          writeDb(current);
+          notifyDataChanged('import-customer-conversations',{imported:result.imported,updated:result.updated});
+        }
+      });
+    } catch { console.warn('Security form sync interrupted, retry scheduled'); }
+    finally { busy=false; }
+  };
+  setTimeout(run,4000);
+  setInterval(run,300000);
+}
+
 function startMetaPageSubscriptionWorker() {
   const pageIds = configuredMetaPageIds();
   if (!pageIds.length) {
@@ -16348,6 +16390,7 @@ const mainHttpServer = http.createServer((req, res) => {
   catch { console.warn('Pet report scheduler unavailable.'); }
   startScheduleReminderWorker();
   startMetaPageSubscriptionWorker();
+  startSecurityFormSync();
   startPetLeadSms();
   startTwilioReconciliationWorker();
   startCustomerAiAutoReplyWorker();

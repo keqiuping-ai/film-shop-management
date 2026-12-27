@@ -4,6 +4,7 @@
   const adId = event => [event?.referral,event?.postback?.referral,event?.message?.referral]
     .map(r=>String(r?.ad_id||'')).find(id=>ads.has(id));
   const findAds = row => {
+    if (row.rawPayload?.lead?.form_id === "1191740383352205") return "G4";
     const event=row.rawPayload?.firstMessagingEvent;
     return ads.get(String(row.homeSecurityAd || row.rawPayload?.lead?.ad_id || row.rawPayload?.webhookChange?.ad_id || event?.referral?.ad_id || event?.postback?.referral?.ad_id || event?.message?.referral?.ad_id || ''));
   };
