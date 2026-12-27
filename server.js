@@ -16194,7 +16194,8 @@ function startPetLeadSms() {
 
 const securityForms = require('./lib/security-form-sync');
 function startSecurityFormSync() {
-  if (!configuredMetaPageIds().length) return;
+  if (!configuredMetaPageIds().length && process.env.SECURITY_FORM_SYNC!=='on') return;
+  let lastDiagnosis=0;
   let busy=false;
   const run=async()=>{
     if(busy) return;
@@ -16209,11 +16210,12 @@ function startSecurityFormSync() {
       const config=metaMessengerConfig(db);
       if(!config.pageAccessToken) return console.warn('Security form authorization missing');
       const token=await resolveMetaPageAccessToken(config,securityForms.page);
-      await securityForms.pull(config,token,metaGraphAccessParams,leads=>{
+      const success=await securityForms.pull(config,token,metaGraphAccessParams,leads=>{
         // Fetch first, then perform a synchronous read/merge/write on fresh data.
         const current=readDb();
         const items=leads.map(lead=>metaLeadToCustomerConversation(lead,{page_id:securityForms.page,form_id:securityForms.form,created_time:lead.created_time}))
           .filter(item=>!current.customerConversations.some(r=>r.externalId===item.externalId ||
+            r.processedExternalEventIds?.includes(item.externalEventId) ||
             (r.rawPayload?.lead?.form_id===securityForms.form && r.rawPayload.lead.leads_center_id &&
              Date.parse(r.sourceCreatedAt)===Date.parse(item.sourceCreatedAt) && item.phone && customerIdentity.phoneKey(r.phone)===customerIdentity.phoneKey(item.phone))));
         console.log('Security form fetched / pending',leads.length,items.length);
@@ -16225,10 +16227,15 @@ function startSecurityFormSync() {
           notifyDataChanged('import-customer-conversations',{imported:result.imported,updated:result.updated});
         }
       });
+      if(!success && Date.now()-lastDiagnosis>3600000){
+        lastDiagnosis=Date.now();
+        await securityForms.diagnose(config,token,metaGraphAccessParams);
+      }
     } catch { console.warn('Security form sync interrupted, retry scheduled'); }
     finally { busy=false; }
   };
   setTimeout(run,4000);
+  setTimeout(run,60000);
   setInterval(run,300000);
 }
 
