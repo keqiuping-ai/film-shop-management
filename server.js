@@ -5954,8 +5954,11 @@ function normalizeProspectInput(input, fallback = {}) {
 }
 
 function findProspectDuplicate(prospects, candidate) {
-  const research = candidate?.rawPayload?.lead?.form_id === securityForms.form;
-  prospects = (prospects || []).filter(r=>(r.rawPayload?.lead?.form_id===securityForms.form)===research);
+  const scope = item => {
+    const fid = item?.rawPayload?.lead?.form_id;
+    return [securityForms.form,securityForms.estimate].includes(fid) ? fid : '';
+  };
+  prospects = (prospects || []).filter(r=>scope(r)===scope(candidate));
   const phone = customerIdentity.phoneKey(candidate?.phone);
   if (phone) {
     const samePhone = (prospects || []).find(item => customerIdentity.phoneKey(item.phone) === phone);
@@ -16221,10 +16224,10 @@ function startSecurityFormSync() {
       const success=await securityForms.pull(config,token,metaGraphAccessParams,leads=>{
         // Fetch first, then perform a synchronous read/merge/write on fresh data.
         const current=readDb();
-        const items=leads.map(lead=>metaLeadToCustomerConversation(lead,{page_id:securityForms.page,form_id:securityForms.form,created_time:lead.created_time}))
+        const items=leads.map(lead=>metaLeadToCustomerConversation(lead,{page_id:securityForms.page,form_id:lead.form_id,created_time:lead.created_time}))
           .filter(item=>!current.customerConversations.some(r=>r.externalId===item.externalId ||
             r.processedExternalEventIds?.includes(item.externalEventId) ||
-            (r.rawPayload?.lead?.form_id===securityForms.form && r.rawPayload.lead.leads_center_id &&
+            (r.rawPayload?.lead?.form_id===item.rawPayload.lead.form_id && r.rawPayload.lead.leads_center_id &&
              Date.parse(r.sourceCreatedAt)===Date.parse(item.sourceCreatedAt) && item.phone && customerIdentity.phoneKey(r.phone)===customerIdentity.phoneKey(item.phone))));
         console.log('Security form fetched / pending',leads.length,items.length);
         if(!items.length) return;

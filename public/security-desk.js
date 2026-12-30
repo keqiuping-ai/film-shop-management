@@ -47,6 +47,11 @@
       const latest=ms.filter(m=>Number.isFinite(stamp(m.timestamp))).sort((x,y)=>stamp(y.timestamp)-stamp(x.timestamp))[0];
       const answer=latest?.text||'';
       const requested=window.QuadSecurityRouting.researchPhone?.(r,answer) && /yes[,! .]*call me/i.test(answer);
+      if(findAds(r)==='G5' && r.rawPayload?.lead?.form_id==='30595715170029595') return {
+        id:r.id,collection:r._collection,estimateForm:true,name:r.customer||'客户',
+        channel:'G5 · Meta 表单 · 上门测量与报价',updated:latest?.timestamp||r.sourceCreatedAt||r.date||r.sourceUpdatedAt,
+        unread:r.newCustomer?1:0,preview:latest?.text||((r.need||'')+' · 核对回访记录后电话确认服务区域和测量时间，尚未确认预约。')
+      };
       const surveyForm=findAds(r)==='G4';
       if(surveyForm) return {id:r.id,collection:r._collection,surveyForm,name:r.customer||'客户',channel:'G4 · Meta 表单 · 调研回电',updated:r.sourceCreatedAt||r.date||r.sourceUpdatedAt,unread:r.newCustomer?1:0,preview:(r.need||'')+' · 人工核实同意及回访记录后仅回电一次，不报价、不接单。'};
       return {id:r.id,collection:r._collection,original:original(r),name:r.customer || '客户',channel:(original(r)?(original(r).includes('IG_MESSAGE')?'Instagram':'Messenger'):(r.source||'客户中心'))+(findAds(r)?' · '+findAds(r)+(window.QuadSecurityRouting.survey?.(r)?(requested?' 调研回电申请 · 核实后仅回访一次 · 不接单':' 调研 · 不接单'):''):''),updated:latest?.timestamp||r.date||r.sourceUpdatedAt,fallback:!latest,unread:r.newCustomer?1:0,preview:latest?.text||ms.at(-1)?.text||r.need};
@@ -65,7 +70,7 @@
     signature=key;
     const list=panel.querySelector('.qs-list');
     list.replaceChildren();
-    const visible=items.filter(r=>(period==='全部日期'||(recent(r,today)?period==='近14天':period==='历史'))&&(filter==='全部'||(filter==='网站'&&r.site)||(filter==='表单'&&r.surveyForm)||(filter==='回电'&&r.callback)||(filter==='客户中心'&&!r.site)||(filter==='未读'&&r.unread)));
+    const visible=items.filter(r=>(period==='全部日期'||(recent(r,today)?period==='近14天':period==='历史'))&&(filter==='全部'||(filter==='网站'&&r.site)||(filter==='表单'&&(r.surveyForm||r.estimateForm))||(filter==='回电'&&r.callback)||(filter==='客户中心'&&!r.site)||(filter==='未读'&&r.unread)));
     for(const r of visible){
       const btn=make('button','','qs-row');
       const head=make('div','');
