@@ -14312,7 +14312,7 @@ async function api(req, res) {
     if (!apiKey) return send(res, 503, { error: 'OpenAI 实时翻译尚未配置' });
     const body = await readBody(req);
     const targetLanguage = String(body.targetLanguage || '').trim().toLowerCase();
-    if (!['zh', 'en'].includes(targetLanguage)) return send(res, 400, { error: '当前实时翻译仅支持中文和英语' });
+    if (!['zh', 'en', 'es'].includes(targetLanguage)) return send(res, 400, { error: '请选择中文、英语或西班牙语' });
     try {
       const safetyIdentifier = crypto.createHash('sha256').update(`quad-realtime:${user.id}`).digest('hex');
       const response = await fetch('https://api.openai.com/v1/realtime/translations/client_secrets', {
@@ -14326,7 +14326,7 @@ async function api(req, res) {
           session: {
             model: process.env.OPENAI_REALTIME_TRANSLATION_MODEL || 'gpt-realtime-translate',
             audio: {
-              input: { noise_reduction: { type:'far_field' } },
+              input: { noise_reduction: { type:'far_field' }, transcription: { model:'gpt-realtime-whisper' } },
               output: { language: targetLanguage }
             }
           }

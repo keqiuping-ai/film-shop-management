@@ -20,20 +20,13 @@
   let translationSelectionOpen = false;
   let translationGeneration = 0;
   let translationRefreshTimer = null;
-  let groupTranslationMixer = null;
+  let translationAudioContext = null;
   const translationSidecars = new Map();
-  let localSpeechRecognition = null;
-  let localSpeechRestartTimer = null;
-  let localSpeechFinalText = '';
-  let localSpeechShouldRun = false;
+  const translationTranscripts = new Map();
   let cameraEnabled = false;
   let cameraBusy = false;
   let weakVideoTimer = null;
   const declinedCallerUntil = new Map();
-  const CALL_SPEECH_TERMS = {
-    zh: ['磁控溅射膜', '漆面保护膜', '隐形车衣', '改色膜', '窗膜', '陶瓷膜', '纳米陶瓷膜', '金属膜', '前挡', '侧后挡', '透光率', '红外线阻隔率', '紫外线阻隔率', '色卡', '包边', '收边', '热风枪', '刮板', 'PPF', 'TPU', 'QUAD FILM'],
-    en: ['magnetron sputtering film', 'paint protection film', 'color change film', 'window film', 'ceramic film', 'nano ceramic film', 'metalized film', 'windshield', 'visible light transmission', 'infrared rejection', 'ultraviolet rejection', 'color swatch', 'PPF', 'TPU', 'QUAD FILM']
-  };
   const CALL_TRANSCRIPT_CORRECTIONS = [
     [/(?:磁|词)控(?:建设|建射|箭射|键射|贱射)(?:膜|模)?/g, '磁控溅射膜'],
     [/磁控溅射模/g, '磁控溅射膜'],
@@ -78,26 +71,15 @@
   const preferredTranslationLanguage = () => {
     try {
       const value = String(localStorage.getItem(translationLanguageKey()) || (zh() ? 'zh' : 'en'));
-      return ['zh', 'en'].includes(value) ? value : (zh() ? 'zh' : 'en');
+      return ['zh', 'en', 'es'].includes(value) ? value : (zh() ? 'zh' : 'en');
     } catch { return zh() ? 'zh' : 'en'; }
   };
-  const translationLanguageName = value => ({ zh:'中文', en:'English' }[value] || (zh() ? '关闭' : 'Off'));
+  const translationLanguageName = value => ({ zh:'中文', en:'English', es:'Español' }[value] || (zh() ? '关闭' : 'Off'));
 
   function normalizeCallTranscript(value, language = 'zh') {
     let text = String(value || '');
     if (language === 'zh') CALL_TRANSCRIPT_CORRECTIONS.forEach(([pattern, replacement]) => { text = text.replace(pattern, replacement); });
     return text;
-  }
-
-  function recognitionCandidate(result, language) {
-    const choices = Array.from(result || []).map(candidate => {
-      const raw = String(candidate?.transcript || '');
-      const normalized = normalizeCallTranscript(raw, language);
-      const termHits = (CALL_SPEECH_TERMS[language] || []).filter(term => normalized.toLowerCase().includes(term.toLowerCase())).length;
-      return { text:normalized, score:(Number(candidate?.confidence) || 0) + (termHits * 2) };
-    });
-    choices.sort((left, right) => right.score - left.score);
-    return choices[0]?.text || '';
   }
 
   function updateTranslationStatus(message, tone = '') {
@@ -123,100 +105,101 @@
     return `${translationBrowserLabel()}, ${state}${iceError}`;
   }
 
-  function updateTranslationTranscript(kind, delta, participantIdentity = '') {
-    const target = document.getElementById(kind === 'local' ? 'quadCallSourceTranscript' : 'quadCallTranslatedTranscript');
-    if (!target || !delta) return;
-    const currentSpeaker = target.dataset.participant || '';
-    if (currentSpeaker && currentSpeaker !== participantIdentity) target.textContent = '';
-    target.dataset.participant = participantIdentity;
-    target.textContent = `${target.textContent || ''}${delta}`.slice(-800);
-    const transcriptRow = target.closest?.('div');
-    if (transcriptRow) transcriptRow.scrollTop = transcriptRow.scrollHeight;
-    const transcript = document.getElementById('quadCallTranslationTranscript');
-    if (transcript) transcript.hidden = false;
+  function transcriptSpeaker(identity) {
+    const participant = room?.remoteParticipants?.get(identity);
+    const index = activeCall?.participantUserIds?.indexOf(identity) ?? -1;
+    return participant?.name || callUsers().find(user => user.id === identity)?.name
+      || (identity === activeCall?.callerUserId ? activeCall?.callerName : activeCall?.participantNames?.[index])
+      || (zh() ? '对方' : 'Remote participant');
   }
 
-  function setLocalSpeechTranscript(text) {
-    const target = document.getElementById('quadCallSourceTranscript');
-    if (!target) return;
-    target.textContent = String(text || '').slice(-800);
-    const transcriptRow = target.closest?.('div');
-    if (transcriptRow) transcriptRow.scrollTop = transcriptRow.scrollHeight;
-    const transcript = document.getElementById('quadCallTranslationTranscript');
-    if (transcript) transcript.hidden = false;
-  }
-
-  function stopLocalSpeechRecognition(clear = false) {
-    localSpeechShouldRun = false;
-    clearTimeout(localSpeechRestartTimer);
-    localSpeechRestartTimer = null;
-    const recognition = localSpeechRecognition;
-    localSpeechRecognition = null;
-    try { recognition?.abort?.(); } catch {}
-    if (clear) {
-      localSpeechFinalText = '';
-      setLocalSpeechTranscript('');
+  function emphasizedTranscript(text) {
+    const terms = /(?:US\$|\$|€|¥|￥)\s*\d+(?:[,.]\d+)*|\d+(?:[,.]\d+)*\s*(?:美元|美金|元|人民币|dollars?|pesos?|USD|MXN|CNY)|\d+(?:\.\d+)?(?:\s*[×x*]\s*\d+(?:\.\d+)?)+(?:\s*(?:毫米|厘米|英寸|英尺|米|mm|cm|meters?|metres?|m|inches|inch|ft|feet|in|"))?|\d+(?:\.\d+)?\s*(?:毫米|厘米|英寸|英尺|米|mm|cm|meters?|metres?|m|inches|inch|ft|feet|in|%|")|\b[A-Z][A-Z0-9-]*\d[A-Z0-9-]*\b/giu;
+    let html = '', offset = 0;
+    for (const match of text.matchAll(terms)) {
+      html += esc(text.slice(offset, match.index)) + '<mark>' + esc(match[0]) + '</mark>';
+      offset = match.index + match[0].length;
     }
+    return html + esc(text.slice(offset));
   }
 
-  function startLocalSpeechRecognition(language) {
-    stopLocalSpeechRecognition(true);
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) {
-      setLocalSpeechTranscript(zh() ? '当前浏览器不支持本机语音文字识别' : 'Local speech captions are not supported by this browser');
+  function renderTranslationTranscripts() {
+    const panel = document.getElementById('quadCallTranslationTranscript');
+    if (!panel) return;
+    panel.hidden = !translationTranscripts.size;
+    if (!panel.replaceChildren) {
+      const rows = [...translationTranscripts.values()];
+      for (const [id, kind] of [['quadCallSourceTranscript', 'source'], ['quadCallTranslatedTranscript', 'translated']]) {
+        const element = document.getElementById(id);
+        if (element) element.textContent = rows.map(row => row[kind]).join('\n');
+      }
       return;
     }
-    const recognition = new Recognition();
-    localSpeechRecognition = recognition;
-    localSpeechShouldRun = true;
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.maxAlternatives = 3;
-    recognition.lang = language === 'zh' ? 'zh-CN' : 'en-US';
-    // Safari normally uses its online recognition service. Explicitly prefer
-    // that path when the experimental switch exists; offline recognition is
-    // noticeably weaker for automotive-film terminology.
-    try { if ('processLocally' in recognition) recognition.processLocally = false; } catch {}
-    // Chromium exposes contextual phrase biasing on some versions. Keep this
-    // progressive: Safari still gets the deterministic correction fallback.
-    try {
-      const Phrase = window.SpeechRecognitionPhrase;
-      if (Phrase && 'phrases' in recognition) recognition.phrases = (CALL_SPEECH_TERMS[language] || []).map(term => new Phrase(term, 8));
-    } catch {}
-    recognition.onresult = event => {
-      if (!localSpeechShouldRun || recognition !== localSpeechRecognition) return;
-      let interim = '';
-      for (let index = event.resultIndex || 0; index < event.results.length; index += 1) {
-        const result = event.results[index];
-        const text = recognitionCandidate(result, language);
-        if (result?.isFinal) localSpeechFinalText += `${text} `;
-        else interim += text;
-      }
-      setLocalSpeechTranscript(normalizeCallTranscript(`${localSpeechFinalText}${interim}`.trim(), language));
-    };
-    recognition.onerror = event => {
-      if (!['not-allowed', 'service-not-allowed'].includes(String(event?.error || ''))) return;
-      localSpeechShouldRun = false;
-      setLocalSpeechTranscript(zh() ? '本机语音识别没有麦克风权限' : 'Microphone permission is required for local captions');
-    };
-    recognition.onend = () => {
-      if (!localSpeechShouldRun || recognition !== localSpeechRecognition || !translationEnabled || !activeCall) return;
-      localSpeechRestartTimer = setTimeout(() => {
-        if (!localSpeechShouldRun || recognition !== localSpeechRecognition) return;
-        try { recognition.start(); } catch {}
-      }, 400);
-    };
-    try { recognition.start(); }
-    catch {
-      localSpeechShouldRun = false;
-      setLocalSpeechTranscript(zh() ? '本机语音文字识别启动失败' : 'Local speech captions could not start');
-    }
+    const follow = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 30;
+    const previousScroll = panel.scrollTop;
+    panel.innerHTML = [...translationTranscripts].map(([identity, row]) => `
+      <section class="quad-call-speaker">
+        <b>${esc(transcriptSpeaker(identity))}</b>
+        <p class="quad-call-source"><small>${zh() ? '原文' : 'Original'}</small> ${emphasizedTranscript(row.source) || '…'}</p>
+        <p class="quad-call-translated"><small>${zh() ? '译文' : 'Translation'}</small> ${emphasizedTranscript(row.translated) || '…'}</p>
+      </section>`).join('');
+    panel.scrollTop = follow ? panel.scrollHeight : previousScroll;
   }
 
-  function setOriginalAudioMuted(muted, participantIdentity = '') {
+  function clearTranslationTranscripts() {
+    translationTranscripts.clear();
+    renderTranslationTranscripts();
+  }
+
+  function updateTranslationTranscript(kind, delta, participantIdentity = '') {
+    if (!delta || !['source', 'translated'].includes(kind)) return;
+    const row = translationTranscripts.get(participantIdentity) || { source: '', translated: '' };
+    const text = (row[kind] + delta).slice(-800);
+    row[kind] = kind === 'source' ? text : normalizeCallTranscript(text, preferredTranslationLanguage());
+    translationTranscripts.set(participantIdentity, row);
+    renderTranslationTranscripts();
+  }
+
+  function setOriginalVolume(identity, volume) {
     document.querySelectorAll('#quadCallRemoteAudio audio[data-participant-identity]').forEach(element => {
-      if (!participantIdentity || element.dataset.participantIdentity === participantIdentity) element.muted = muted;
+      if (!identity || element.dataset.participantIdentity === identity) {
+        element.muted = false;
+        element.volume = volume;
+      }
     });
+  }
+
+  function stopVolumeMonitor(sidecar) {
+    clearInterval(sidecar.levelTimer);
+    sidecar.levelSource?.disconnect();
+    sidecar.levelSource = null;
+    sidecar.ducked = false;
+    setOriginalVolume(sidecar.participantIdentity, 1);
+  }
+
+  function monitorTranslatedAudio(sidecar) {
+    stopVolumeMonitor(sidecar);
+    const context = translationAudioContext;
+    if (!context || !sidecar.audio?.srcObject) return;
+    const source = context.createMediaStreamSource(sidecar.audio.srcObject);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    sidecar.levelSource = source;
+    const samples = new Float32Array(analyser.fftSize);
+    let lastSound = 0;
+    sidecar.levelTimer = setInterval(() => {
+      const playing = context.state === 'running' && !sidecar.audio.paused && !sidecar.audio.muted;
+      if (playing) {
+        analyser.getFloatTimeDomainData(samples);
+        if (samples.some(value => Math.abs(value) > 0.012)) lastSound = Date.now();
+      }
+      const ducked = playing && Date.now() - lastSound < 240;
+      if (ducked !== sidecar.ducked) {
+        sidecar.ducked = ducked;
+        setOriginalVolume(sidecar.participantIdentity, ducked ? 0.12 : 1);
+      }
+    }, 35);
   }
 
   function videoCallAllowed() {
@@ -312,6 +295,7 @@
     const sidecar = expectedSidecar || currentSidecar;
     if (!sidecar) return;
     sidecar.stopping = true;
+    if (currentSidecar === sidecar) stopVolumeMonitor(sidecar);
     clearTimeout(sidecar.connectTimer);
     try {
       if (sidecar.events?.readyState === 'open') sidecar.events.send(JSON.stringify({ type:'session.close' }));
@@ -325,23 +309,14 @@
     if (currentSidecar === sidecar) translationSidecars.delete(key);
   }
 
-  function stopGroupTranslationMixer() {
-    const mixer = groupTranslationMixer;
-    groupTranslationMixer = null;
-    if (!mixer) return;
-    mixer.sources?.forEach(source => { try { source.disconnect(); } catch {} });
-    try { mixer.destination?.disconnect?.(); } catch {}
-    try { mixer.destination?.stream?.getTracks?.().forEach(track => track.stop()); } catch {}
-    try { mixer.context?.close?.(); } catch {}
-  }
-
   function stopAllTranslationSidecars() {
     clearTimeout(translationRefreshTimer);
     translationRefreshTimer = null;
     translationGeneration += 1;
     [...translationSidecars.keys()].forEach(key => stopTranslationSidecar(key));
-    stopGroupTranslationMixer();
-    setOriginalAudioMuted(false);
+    translationAudioContext?.close?.().catch(() => {});
+    translationAudioContext = null;
+    setOriginalVolume('', 1);
   }
 
   function remoteTranslationTracks() {
@@ -355,37 +330,16 @@
   async function refreshTranslationTracks() {
     if (!translationEnabled) return;
     const tracks = remoteTranslationTracks();
-    stopAllTranslationSidecars();
-    if (!translationEnabled) return;
+    for (const [key, sidecar] of translationSidecars) {
+      if (!tracks.some(([track, identity]) => identity === sidecar.participantIdentity && track.id === sidecar.sourceTrackId)) {
+        stopTranslationSidecar(key);
+      }
+    }
     if (!tracks.length) {
       updateTranslationStatus(zh() ? '实时翻译已准备，等待对方说话' : 'Translation ready; waiting for the other speaker');
       return;
     }
-    if (tracks.length === 1) {
-      await startTranslationTrack(tracks[0][0], tracks[0][1]);
-      return;
-    }
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) {
-      updateTranslationStatus(zh() ? '当前浏览器不支持多人语音混合，请改用最新版 Safari 或 Chrome' : 'This browser cannot mix group audio. Use the latest Safari or Chrome.', 'error');
-      return;
-    }
-    try {
-      const audioContext = new AudioContextClass();
-      if (audioContext.state === 'suspended') await audioContext.resume();
-      const destination = audioContext.createMediaStreamDestination();
-      const sources = tracks.map(([track]) => {
-        const source = audioContext.createMediaStreamSource(new MediaStream([track]));
-        source.connect(destination);
-        return source;
-      });
-      groupTranslationMixer = { context:audioContext, destination, sources };
-      updateTranslationStatus(zh() ? `正在连接多人实时翻译（${tracks.length}位对方成员）…` : `Connecting group translation (${tracks.length} remote participants)…`);
-      await startTranslationTrack(destination.stream.getAudioTracks()[0], 'group');
-    } catch (error) {
-      stopGroupTranslationMixer();
-      updateTranslationStatus(zh() ? `多人翻译启动失败：${error.message || error}` : `Group translation failed: ${error.message || error}`, 'error');
-    }
+    await Promise.all(tracks.map(([track, identity]) => startTranslationTrack(track, identity)));
   }
 
   function scheduleTranslationRefresh() {
@@ -418,6 +372,7 @@
   }
 
   function resumeTranslationAudio() {
+    translationAudioContext?.resume?.().catch(() => {});
     translationSidecars.forEach(sidecar => {
       if (sidecar.audio?.srcObject) sidecar.audio.play?.().catch(() => {});
     });
@@ -431,7 +386,6 @@
     const key = `remote:${participantIdentity || 'remote'}:${mediaStreamTrack.id}`;
     if (translationSidecars.has(key)) return;
     const sidecar = { pc:null, events:null, track:null, ownsTrack:false, audio:null, connectTimer:null, iceError:'', selectedLanguage, participantIdentity, sourceTrackId:mediaStreamTrack.id, stopping:false };
-    const originalAudioIdentity = participantIdentity === 'group' ? '' : participantIdentity;
     translationSidecars.set(key, sidecar);
     try {
       updateTranslationStatus(zh() ? `翻译连接 1/4：正在获取安全凭证…` : `Translation 1/4: requesting a secure session…`);
@@ -463,6 +417,7 @@
         // Some Safari releases omit event.streams even though event.track is
         // valid. Build a stream explicitly so translated audio still plays.
         translatedAudio.srcObject = event.streams?.[0] || new MediaStream([event.track]);
+        try { monitorTranslatedAudio(sidecar); } catch { stopVolumeMonitor(sidecar); }
         translatedAudio.play().catch(() => updateTranslationStatus(zh() ? '请点一下通话画面以播放翻译语音' : 'Tap the call screen to play translated audio', 'warning'));
       };
       const events = pc.createDataChannel('oai-events');
@@ -476,9 +431,10 @@
         if (!translationSidecarIsCurrent(key, sidecar, generation)) return;
         try {
           const event = JSON.parse(data);
+          if (event.type === 'session.input_transcript.delta') updateTranslationTranscript('source', event.delta, participantIdentity);
           if (event.type === 'session.output_transcript.delta') updateTranslationTranscript('translated', event.delta, participantIdentity);
           if (event.type === 'error') {
-            setOriginalAudioMuted(false, originalAudioIdentity);
+            stopTranslationSidecar(key, sidecar);
             updateTranslationStatus(zh() ? `实时翻译暂时不可用：${event.error?.message || '未知错误'}` : `Translation unavailable: ${event.error?.message || 'Unknown error'}`, 'error');
           }
         } catch {}
@@ -486,13 +442,11 @@
       events.onclose = () => {
         if (!translationSidecarIsCurrent(key, sidecar, generation)) return;
         stopTranslationSidecar(key, sidecar);
-        setOriginalAudioMuted(false, originalAudioIdentity);
         updateTranslationStatus(zh() ? '实时翻译已断开，请重新点选语言' : 'Live translation disconnected. Select the language again.', 'error');
       };
       pc.onconnectionstatechange = () => {
         if (!['failed', 'closed'].includes(pc.connectionState) || !translationSidecarIsCurrent(key, sidecar, generation)) return;
         stopTranslationSidecar(key, sidecar);
-        setOriginalAudioMuted(false, originalAudioIdentity);
         updateTranslationStatus(zh() ? `实时翻译已断开（${translationConnectionDetails(sidecar)}），请重新点选语言` : `Live translation disconnected (${translationConnectionDetails(sidecar)}). Select the language again.`, 'error');
       };
       pc.onicecandidateerror = event => {
@@ -510,20 +464,17 @@
       updateTranslationStatus(zh() ? `翻译连接 3/4：正在建立音频通道…` : `Translation 3/4: establishing the audio channel…`);
       await translationWithTimeout(pc.setRemoteDescription({ type:'answer', sdp:await answer.text() }), 10_000, zh() ? 'WebRTC 音频通道建立超时' : 'WebRTC audio channel setup timed out');
       if (!translationSidecarIsCurrent(key, sidecar, generation)) return stopTranslationSidecar(key, sidecar);
-      setOriginalAudioMuted(true, originalAudioIdentity);
       if (events.readyState !== 'open') {
         updateTranslationStatus(zh() ? `翻译连接 4/4：正在等待实时通道…` : `Translation 4/4: waiting for the realtime channel…`);
         sidecar.connectTimer = setTimeout(() => {
           if (!translationSidecarIsCurrent(key, sidecar, generation) || events.readyState === 'open') return;
           stopTranslationSidecar(key, sidecar);
-          setOriginalAudioMuted(false, originalAudioIdentity);
           updateTranslationStatus(zh() ? `翻译连接超时（${translationConnectionDetails(sidecar)}）：请检查这台设备的 Safari、VPN 或防火墙后重试` : `Translation timed out (${translationConnectionDetails(sidecar)}). Check this device's Safari, VPN, or firewall and try again.`, 'error');
         }, 12_000);
       }
     } catch (error) {
       if (sidecar.stopping) return;
       stopTranslationSidecar(key, sidecar);
-      setOriginalAudioMuted(false, originalAudioIdentity);
       const reason = String(error.message || error);
       const timeoutHint = /超时|timed out/i.test(reason) ? (zh() ? '；请检查这台设备的网络、VPN 或防火墙' : '; check this device\'s network, VPN, or firewall') : '';
       const diagnostic = translationConnectionDetails(sidecar);
@@ -532,7 +483,7 @@
   }
 
   async function setTranslationLanguage(value) {
-    const targetLanguage = ['zh', 'en'].includes(String(value)) ? String(value) : (zh() ? 'zh' : 'en');
+    const targetLanguage = ['zh', 'en', 'es'].includes(String(value)) ? String(value) : (zh() ? 'zh' : 'en');
     try { localStorage.setItem(translationLanguageKey(), targetLanguage); } catch {}
     translationSelectionOpen = true;
     translationEnabled = true;
@@ -540,13 +491,14 @@
     document.getElementById('quadCallTranslateMode')?.classList.add('active');
     document.querySelectorAll('.quad-call-language-option').forEach(button => button.classList.toggle('active', button.dataset.language === targetLanguage));
     stopAllTranslationSidecars();
-    const source = document.getElementById('quadCallSourceTranscript');
-    const translated = document.getElementById('quadCallTranslatedTranscript');
-    if (source) source.textContent = '';
-    if (translated) translated.textContent = '';
-    const transcript = document.getElementById('quadCallTranslationTranscript');
-    if (transcript) transcript.hidden = false;
-    startLocalSpeechRecognition(targetLanguage);
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextClass) {
+      try {
+        translationAudioContext = new AudioContextClass();
+        translationAudioContext.resume?.().catch(() => {});
+      } catch { translationAudioContext = null; }
+    }
+    clearTranslationTranscripts();
     updateTranslationStatus(zh() ? `正在连接 ${translationLanguageName(targetLanguage)} 实时翻译…` : `Connecting ${translationLanguageName(targetLanguage)} translation…`);
     await refreshTranslationTracks();
   }
@@ -560,14 +512,14 @@
     const details = document.getElementById('quadCallTranslationDetails');
     if (details) details.hidden = !wantsTranslation;
     if (!wantsTranslation) {
-      stopLocalSpeechRecognition(true);
+      clearTranslationTranscripts();
       stopAllTranslationSidecars();
       updateTranslationStatus(zh() ? '直接通话中，不经过翻译' : 'Direct call; translation is off');
       return;
     }
-    stopLocalSpeechRecognition(true);
+    clearTranslationTranscripts();
     stopAllTranslationSidecars();
-    updateTranslationStatus(zh() ? '请选择你需要听到的语言；点选后开始翻译' : 'Choose the language you want to hear. Translation starts after selection.');
+    updateTranslationStatus(zh() ? '我想听的语言；点选后开始翻译' : 'Language I want to hear. Translation starts after selection.');
   }
 
   function ensureLayer() {
@@ -719,18 +671,20 @@
       <button class="quad-call-minimize" onclick="QuadCalls.toggleMinimize()">—</button>
       <div class="quad-call-quality" id="quadCallQuality">● ${esc(statusText || (zh() ? '正在连接…' : 'Connecting…'))}</div>
       <div class="quad-call-avatar">🎧</div><div class="quad-call-video-stage" id="quadCallVideoStage" hidden></div><h2 id="quadCallName">${esc(nameFor(call))}</h2><time id="quadCallTime">00:00</time>
-      <div class="quad-call-translation-controls"><div class="quad-call-mode-switch"><button id="quadCallDirectMode" class="${translationDetailsVisible ? '' : 'active'}" type="button" onclick="QuadCalls.setTranslationMode('direct')">📞 ${zh() ? '直接通话' : 'Direct call'}</button><button id="quadCallTranslateMode" class="${translationEnabled ? 'active' : ''}" type="button" onclick="QuadCalls.setTranslationMode('translate')">🌐 ${zh() ? '开启翻译' : 'Start translation'}</button></div><div id="quadCallTranslationDetails" ${translationDetailsVisible ? '' : 'hidden'}><strong>${zh() ? '请选择你需要听到的语言' : 'Choose the language you want to hear'}</strong><div class="quad-call-language-options">
-        ${[['zh','中文'],['en','English']].map(([value, label]) => `<button type="button" class="quad-call-language-option ${translationEnabled && translationLanguage === value ? 'active' : ''}" data-language="${value}" onclick="QuadCalls.setTranslationLanguage('${value}')">${label}</button>`).join('')}
-      </div><small id="quadCallTranslationStatus">${translationEnabled ? (zh() ? `实时翻译已选择：${translationLanguageName(translationLanguage)}` : `Live translation selected: ${translationLanguageName(translationLanguage)}`) : (zh() ? '点选语言后开始翻译' : 'Tap a language to start translation')}</small><div class="quad-call-translation-transcript" id="quadCallTranslationTranscript"><div><b>${zh() ? '我说的话' : 'My speech'}</b><span id="quadCallSourceTranscript"></span></div><div><b>${zh() ? '对方译文' : 'Their translation'}</b><span id="quadCallTranslatedTranscript"></span></div></div></div></div>
+      <div class="quad-call-translation-controls"><div class="quad-call-mode-switch"><button id="quadCallDirectMode" class="${translationDetailsVisible ? '' : 'active'}" type="button" onclick="QuadCalls.setTranslationMode('direct')">📞 ${zh() ? '直接通话' : 'Direct call'}</button><button id="quadCallTranslateMode" class="${translationEnabled ? 'active' : ''}" type="button" onclick="QuadCalls.setTranslationMode('translate')">🌐 ${zh() ? '开启翻译' : 'Start translation'}</button></div><div id="quadCallTranslationDetails" ${translationDetailsVisible ? '' : 'hidden'}><strong>${zh() ? '我想听的语言' : 'Language I want to hear'}</strong><div class="quad-call-language-options">
+        ${[['zh','中文'],['en','English'],['es','Español']].map(([value, label]) => `<button type="button" class="quad-call-language-option ${translationEnabled && translationLanguage === value ? 'active' : ''}" data-language="${value}" onclick="QuadCalls.setTranslationLanguage('${value}')">${label}</button>`).join('')}
+      </div><small id="quadCallTranslationStatus">${translationEnabled ? (zh() ? `实时翻译已选择：${translationLanguageName(translationLanguage)}` : `Live translation selected: ${translationLanguageName(translationLanguage)}`) : (zh() ? '点选语言后开始翻译' : 'Tap a language to start translation')}</small><div class="quad-call-translation-transcript" id="quadCallTranslationTranscript" hidden></div></div></div>
       <div id="quadCallRemoteAudio"></div>
       <footer><button id="quadMute" onclick="QuadCalls.toggleMute()">🎙️<br>${zh() ? '静音' : 'Mute'}</button><button id="quadCamera" onclick="QuadCalls.toggleCamera()">${cameraEnabled ? '📷' : '🎥'}<br>${cameraEnabled ? (zh() ? '关闭视频' : 'Stop video') : (zh() ? '开启摄像头' : 'Start video')}</button><button onclick="QuadCalls.pickParticipants(true)">➕<br>${zh() ? '添加成员' : 'Add'}</button><button class="quad-call-end" onclick="QuadCalls.end()">📞<br>${zh() ? '挂断' : 'End'}</button></footer>
     </section></div>`;
+    renderTranslationTranscripts();
     const audioHost = document.getElementById('quadCallRemoteAudio');
     room?.remoteParticipants?.forEach(participant => participant.audioTrackPublications.forEach(publication => {
       const track = publication.track;
       if (!track || document.querySelector(`#quadCallRemoteAudio audio[data-participant-identity="${CSS.escape(participant.identity)}"]`)) return;
       const element = track.attach(); element.autoplay = true; element.dataset.participantIdentity = participant.identity;
-      element.muted = translationEnabled;
+      element.muted = false;
+      element.volume = [...translationSidecars.values()].some(sidecar => sidecar.participantIdentity === participant.identity && sidecar.ducked) ? 0.12 : 1;
       audioHost?.appendChild(element);
     }));
     translationSidecars.forEach(sidecar => { if (sidecar.audio && audioHost && !sidecar.audio.isConnected) audioHost.appendChild(sidecar.audio); });
@@ -1013,14 +967,7 @@
   function restoreCall() { if (activeCall) renderCall(activeCall, zh() ? '通话中' : 'In call'); else close(); }
   function refreshCallLanguage() {
     if (!activeCall || !document.querySelector('.quad-call-card.active')) return;
-    const sourceText = document.getElementById('quadCallSourceTranscript')?.textContent || '';
-    const translatedText = document.getElementById('quadCallTranslatedTranscript')?.textContent || '';
     renderCall(activeCall, zh() ? '通话中' : 'In call');
-    const source = document.getElementById('quadCallSourceTranscript');
-    const translated = document.getElementById('quadCallTranslatedTranscript');
-    if (source) source.textContent = sourceText;
-    if (translated) translated.textContent = translatedText;
-    if (sourceText || translatedText) document.getElementById('quadCallTranslationTranscript').hidden = false;
   }
   function closePicker() { const layer = document.getElementById('quadCallPickerLayer'); if (layer) layer.innerHTML = ''; }
 
@@ -1066,7 +1013,7 @@
   }
 
   function finishLocal(clear = true) {
-    clearInterval(timer); timer = null; stopIncomingAlerts(activeCall?.id); clearTimeout(ringTimeout); ringTimeout = null; clearTimeout(weakVideoTimer); weakVideoTimer = null; callStartedAt = 0; translationEnabled = false; translationSelectionOpen = false; cameraEnabled = false; cameraBusy = false; stopLocalSpeechRecognition(true); stopAllTranslationSidecars(); if (room) { const old = room; room = null; old.disconnect().catch?.(() => {}); }
+    clearInterval(timer); timer = null; stopIncomingAlerts(activeCall?.id); clearTimeout(ringTimeout); ringTimeout = null; clearTimeout(weakVideoTimer); weakVideoTimer = null; callStartedAt = 0; translationEnabled = false; translationSelectionOpen = false; cameraEnabled = false; cameraBusy = false; clearTranslationTranscripts(); stopAllTranslationSidecars(); if (room) { const old = room; room = null; old.disconnect().catch?.(() => {}); }
     if (clear) activeCall = null; closePicker(); ensureLayer().innerHTML = '';
   }
 
@@ -1154,7 +1101,7 @@
       setRoom: value => { room = value; },
       translationState: () => ({ enabled:translationEnabled, selectionOpen:translationSelectionOpen, generation:translationGeneration, sidecars:[...translationSidecars.values()].map(sidecar => ({ targetLanguage:preferredTranslationLanguage(), participantIdentity:sidecar.participantIdentity, connectionState:sidecar.pc?.connectionState || '', stopping:Boolean(sidecar.stopping) })) }),
       cameraState: () => ({ enabled:cameraEnabled, busy:cameraBusy }),
-      normalizeCallTranscript
+      normalizeCallTranscript, updateTranslationTranscript, clearTranslationTranscripts
     };
   }
   const standalone = window.location?.pathname === '/call-test.html' && document.getElementById('quadStandaloneTest');

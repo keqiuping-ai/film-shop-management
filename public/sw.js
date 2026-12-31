@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quad-global-management-chat-v2';
+const CACHE_NAME = 'quad-global-management-chat-v3';
 const ASSETS = [
     '/mobile.html',
     '/offline.html',

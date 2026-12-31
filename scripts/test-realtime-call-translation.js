@@ -11,7 +11,8 @@ function createClient(userId, language = 'zh') {
   const storage = new Map();
   const pcs = [];
   const createdAudios = [];
-  const recognitions = [];
+  const levelChecks = [];
+  let level = 0;
   const cameraCalls = [];
 
   class Element {
@@ -51,7 +52,7 @@ function createClient(userId, language = 'zh') {
   class FakeAudioContext {
     constructor() { this.state = 'running'; this.destination = {}; this.closed = false; }
     createMediaStreamSource(stream) { return { stream, connect() {}, disconnect() {} }; }
-    createMediaStreamDestination() { return { stream:new FakeMediaStream([new FakeTrack(`bridge-${userId}-${Math.random()}`)]), disconnect() {} }; }
+    createAnalyser() { return { getFloatTimeDomainData: samples => samples.fill(level) }; }
     resume() { this.state = 'running'; return Promise.resolve(); }
     close() { this.closed = true; return Promise.resolve(); }
   }
@@ -78,17 +79,6 @@ function createClient(userId, language = 'zh') {
     close() { this.closed = true; this.connectionState = 'closed'; }
   }
 
-  class FakeSpeechRecognition {
-    constructor() { this.started = false; recognitions.push(this); }
-    start() { this.started = true; }
-    abort() { this.started = false; }
-    emit(transcript, isFinal = true) {
-      const result = [{ transcript }];
-      result.isFinal = isFinal;
-      this.onresult?.({ resultIndex:0, results:[result] });
-    }
-  }
-
   const document = {
     documentElement:{ lang:language }, body:new Element('body'),
     getElementById:id => element(id),
@@ -101,7 +91,6 @@ function createClient(userId, language = 'zh') {
   const window = {
     __QUAD_CALL_TEST_MODE__:true,
     AudioContext:FakeAudioContext,
-    webkitSpeechRecognition:FakeSpeechRecognition,
     LivekitClient:fakeLivekit,
     getQuadCallContext:() => ({ user:{ id:userId, name:userId }, state }),
     setQuadCallState() {},
@@ -114,11 +103,12 @@ function createClient(userId, language = 'zh') {
     MediaStream:FakeMediaStream, Audio:class extends Element { constructor() { super(); createdAudios.push(this); } }, RTCPeerConnection:FakePeerConnection, LivekitClient:fakeLivekit,
     CSS:{ escape:value => String(value) }, Notification:class {}, performance, AbortController,
     fetch:async () => ({ ok:true, text:async () => 'fake-answer' }),
-    setTimeout, clearTimeout, setInterval:() => 0, clearInterval() {}, alert() {}
+    setTimeout, clearTimeout, setInterval:fn => { levelChecks.push(fn); return fn; }, clearInterval:fn => { if (levelChecks.includes(fn)) levelChecks.splice(levelChecks.indexOf(fn),1); }, alert() {}
   };
   vm.runInNewContext(source, context, { filename:'realtime-calls.js' });
   return {
-    calls:window.QuadCalls, pcs, elements, remoteAudio, createdAudios, recognitions, cameraCalls,
+    calls:window.QuadCalls, pcs, elements, remoteAudio, createdAudios, cameraCalls,
+    sample: value => { level = value; levelChecks.forEach(fn => fn()); },
     setRemoteTrack(identity) {
       const track = new FakeTrack(`remote-${identity}`);
       remoteAudio.dataset.participantIdentity = identity;
@@ -153,16 +143,16 @@ async function runTranslationRound(client, targetLanguage, localInput, remoteOut
   await client.calls.setTranslationMode('translate');
   await client.calls.setTranslationLanguage(targetLanguage);
   const remotePc = client.pcs.at(-1);
-  const recognition = client.recognitions.at(-1);
-  assert(remotePc && recognition, 'One remote translation connection and local browser captions must start');
+  assert(remotePc);
   assert.match(remotePc.addedTrack.id, /^remote-.*-clone$/);
-  assert.equal(client.remoteAudio.muted, true, 'Translation mode must switch directly from original audio to translated audio');
-  recognition.emit(localInput);
+  assert.equal(client.remoteAudio.muted, false);
+  assert.equal(client.remoteAudio.volume, 1);
+  remotePc.channel.emit('session.input_transcript.delta', localInput);
   remotePc.channel.emit('session.output_transcript.delta', remoteOutput);
   assert.equal(client.elements.get('quadCallSourceTranscript').textContent, localInput);
   assert.equal(client.elements.get('quadCallTranslatedTranscript').textContent, remoteOutput);
   assert.match(client.elements.get('quadCallTranslationStatus').textContent, /实时翻译已开启|live translation/i);
-  return { remotePc, recognition };
+  return { remotePc };
 }
 
 test('two independent accounts can translate in opposite directions for repeated rounds', async () => {
@@ -197,19 +187,22 @@ test('two independent accounts can translate in opposite directions for repeated
   await Promise.all([owner.calls.setTranslationMode('direct'), employee.calls.setTranslationMode('direct')]);
 });
 
-test('local captions correct common automotive-film homophones without another OpenAI session', async () => {
+test('Spanish translation and captions duck only audible translated speech and restore original sound', async () => {
   const client = createClient('owner');
   client.setRemoteTrack('employee');
-
-  await client.calls.setTranslationMode('translate');
-  await client.calls.setTranslationLanguage('zh');
-  const recognition = client.recognitions.at(-1);
-  assert.equal(recognition.maxAlternatives, 3);
-  recognition.emit('我们的磁控建设模可以阻隔红外线');
-
-  assert.equal(client.elements.get('quadCallSourceTranscript').textContent, '我们的磁控溅射膜可以阻隔红外线');
+  const { remotePc } = await runTranslationRound(client, 'es', 'Three meters', 'Tres metros');
+  assert.equal(client.calls.__test.translationState().sidecars[0].targetLanguage, 'es');
+  client.sample(0);
+  assert.equal(client.remoteAudio.volume, 1);
+  client.sample(0.1);
+  assert.equal(client.remoteAudio.volume, 0.12);
+  await new Promise(resolve => setTimeout(resolve, 260));
+  client.sample(0);
+  assert.equal(client.remoteAudio.volume, 1);
+  client.sample(0.1);
+  remotePc.channel.close();
+  assert.equal(client.remoteAudio.volume, 1);
   assert.equal(client.calls.__test.normalizeCallTranscript('词控建设膜和漆面保护模'), '磁控溅射膜和漆面保护膜');
-  assert.equal(client.pcs.length, 1, 'Terminology correction must reuse the proven single translation connection');
 });
 
 test('a stopped translation session cannot overwrite the direct-call state with a stale callback', async () => {
@@ -275,20 +268,20 @@ test('optional video starts at 360p 15fps and stops without touching translation
   assert.equal(client.calls.__test.translationState().sidecars.length, 0);
 });
 
-test('group calls mix every remote speaker into one OpenAI translation connection', async () => {
+test('group calls keep the speakers separate and pair each original with its translation', async () => {
   const client = createClient('owner');
   client.setRemoteTracks(['employee', 'manager']);
-
   await client.calls.setTranslationMode('translate');
   await client.calls.setTranslationLanguage('zh');
-
   const state = client.calls.__test.translationState();
-  assert.equal(state.sidecars.length, 1, 'A group call must use exactly one OpenAI connection');
-  assert.equal(state.sidecars[0].participantIdentity, 'group');
-  assert.equal(client.pcs.length, 1);
-  assert.match(client.pcs[0].addedTrack.id, /^bridge-owner-.*-clone$/);
-  assert.equal(client.remoteAudio.muted, true);
-
+  assert.deepEqual(Array.from(state.sidecars, entry => entry.participantIdentity), ['employee', 'manager']);
+  assert.deepEqual(client.pcs.map(pc => pc.addedTrack.id), ['remote-employee-clone', 'remote-manager-clone']);
+  client.pcs[0].channel.emit('session.input_transcript.delta', 'Three meters');
+  client.pcs[1].channel.emit('session.input_transcript.delta', 'Five rolls');
+  client.pcs[1].channel.emit('session.output_transcript.delta', '五卷');
+  client.pcs[0].channel.emit('session.output_transcript.delta', '三米');
+  assert.equal(client.elements.get('quadCallSourceTranscript').textContent, 'Three meters\nFive rolls');
+  assert.equal(client.elements.get('quadCallTranslatedTranscript').textContent, '三米\n五卷');
   await client.calls.setTranslationMode('direct');
   assert.equal(client.calls.__test.translationState().sidecars.length, 0);
   assert.equal(client.remoteAudio.muted, false);
