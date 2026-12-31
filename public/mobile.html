@@ -22,6 +22,8 @@
       <label><span id="emailLabel">邮箱</span><input id="email" autocomplete="username" /></label>
       <label><span id="passwordLabel">密码</span><input id="password" type="password" autocomplete="current-password" /></label>
       <button class="primary" onclick="login()" id="loginButton">登录</button>
+      <button type="button" class="btn" onclick="QuadCalls.checkCall(this)">测试通话 / Test call</button>
+      <div role="status"></div>
       <p class="hint" id="loginHint">手机浏览器打开后，可添加到主屏幕作为客户端使用。</p>
     </div>
   </section>
@@ -53,6 +55,6 @@
   <script src="/livekit-client.umd.js?v=1"></script>
   <script src="/connectivity.js?v=1"></script>
   <script src="/mobile.js?v=92-mexico-city"></script>
-  <script src="/realtime-calls.js?v=35"></script>
+  <script src="/realtime-calls.js?v=36"></script>
 <script src="/website-staff.js?v=8"></script></body>
 </html>

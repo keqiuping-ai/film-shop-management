@@ -808,14 +808,77 @@
     }, 1000);
   }
 
+  function callSupportError() {
+    if (!window.LivekitClient?.isBrowserSupported) {
+      return zh() ? '通话组件未加载，请刷新页面后重试。' : 'Call component unavailable. Reload and try again.';
+    }
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      return zh() ? '当前页面无法访问麦克风，请用 HTTPS 打开 QUAD。' : 'Microphone unavailable. Open QUAD over HTTPS.';
+    }
+    if (!window.RTCPeerConnection || !window.LivekitClient.isBrowserSupported()) {
+      return zh() ? '当前浏览器无法使用 WebRTC。请用 Chrome 打开 QUAD，或检查 Safari 的网站设置。'
+        : 'WebRTC is unavailable. Open QUAD in Chrome or review Safari website settings.';
+    }
+    return '';
+  }
+
+  function callError(error) {
+    if (error.name === 'NotAllowedError') return zh() ? '麦克风权限被拒绝，请允许 QUAD 使用麦克风。' : 'Allow microphone access for QUAD.';
+    if (error.name === 'NotFoundError') return zh() ? '未找到麦克风，请检查输入设备。' : 'No microphone found.';
+    if (error.name === 'NotReadableError') return zh() ? '麦克风无法使用，请检查设备是否被占用。' : 'Microphone unavailable. Check the input device.';
+    return error.message || String(error);
+  }
+
+  async function checkCall(button) {
+    const status = button.nextElementSibling;
+    const issue = callSupportError();
+    if (issue) { status.textContent = issue; return; }
+    button.disabled = true;
+    status.textContent = zh() ? '正在测试本机音频连接…' : 'Testing local audio…';
+    let mic, sender, receiver, timeout;
+    try {
+      mic = await navigator.mediaDevices.getUserMedia({audio:true});
+      sender = new RTCPeerConnection({iceServers:[]});
+      receiver = new RTCPeerConnection({iceServers:[]});
+      const pending = [];
+      function relay(from, to) {
+        from.onicecandidate = ({candidate}) => {
+          if (!candidate) return;
+          if (to.remoteDescription) to.addIceCandidate(candidate).catch(() => {});
+          else pending.push([to, candidate]);
+        };
+      }
+      relay(sender, receiver);
+      relay(receiver, sender);
+      const received = new Promise(resolve => {
+        receiver.ontrack = ({track}) => { track.onunmute = resolve; };
+      });
+      sender.addTrack(mic.getAudioTracks()[0], mic);
+      await sender.setLocalDescription(await sender.createOffer());
+      await receiver.setRemoteDescription(sender.localDescription);
+      await receiver.setLocalDescription(await receiver.createAnswer());
+      await sender.setRemoteDescription(receiver.localDescription);
+      await Promise.all(pending.map(([peer, candidate]) => peer.addIceCandidate(candidate)));
+      const timedOut = new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error(zh() ? '本机音频连接超时，请检查浏览器或网络限制。' : 'Local audio connection timed out.')), 8000);
+      });
+      await Promise.race([received, timedOut]);
+      status.textContent = zh() ? '本机测试通过，麦克风和 WebRTC 音频连接正常。' : 'Local microphone and WebRTC audio test passed.';
+    } catch (error) {
+      status.textContent = callError(error);
+    } finally {
+      clearTimeout(timeout);
+      mic?.getTracks().forEach(track => track.stop());
+      sender?.close();
+      receiver?.close();
+      button.disabled = false;
+    }
+  }
+
   async function start(userIds) {
     try {
-      if (!window.LivekitClient?.isBrowserSupported?.()) {
-        alert(zh()
-          ? '当前浏览器已限制 WebRTC，无法建立实时通话。\n\nSafari 用户：请打开“Safari 浏览器 > 此网站的设置”，关闭本网站的“启用锁定模式”，并将麦克风设为“允许”。也可使用最新版 Chrome。'
-          : 'This browser is blocking WebRTC. In Safari, open Settings for This Website, disable Lockdown Mode for this site, and allow Microphone. You can also use the latest Chrome.');
-        return;
-      }
+      const issue = callSupportError();
+      if (issue) return alert(issue);
       const ids = [...new Set((Array.isArray(userIds) ? userIds : [userIds]).filter(id => id && id !== me()?.id))];
       if (!ids.length) return alert(zh() ? '没有可呼叫的员工' : 'No staff to call');
       if (actionBusy) return;
@@ -833,10 +896,7 @@
       if (failedCall?.id) {
         try { await request(`/api/voice-calls/${encodeURIComponent(failedCall.id)}`, { method:'PUT', body:JSON.stringify({ action:'end' }) }); } catch {}
       }
-      const unsupported = /not supported|webrtc/i.test(String(error?.message || error));
-      alert(unsupported && zh()
-        ? '当前浏览器禁用了 WebRTC。请关闭该网站的 Safari 锁定模式，允许麦克风后重试，或改用最新版 Chrome。'
-        : (error.message || error));
+      alert(callError(error));
     } finally {
       actionBusy = false;
     }
@@ -851,6 +911,7 @@
       <button class="quad-call-close" onclick="QuadCalls.${addToCall ? 'closePicker' : 'close'}()">×</button>
       <h2>${addToCall ? (zh() ? '添加通话成员' : 'Add participants') : (zh() ? '选择通话员工' : 'Choose participants')}</h2>
       <p>${zh() ? '只有勾选的员工会收到来电' : 'Only selected staff will be called'}</p>
+      ${addToCall ? '' : `<button type="button" onclick="QuadCalls.checkCall(this)">${zh() ? '测试通话' : 'Test call'}</button><div role="status"></div>`}
       <div class="quad-call-people">${people.map(person => `<label><input type="checkbox" value="${esc(person.id)}"><span>${esc(person.name || person.email)}</span></label>`).join('')}</div>
       <footer><button onclick="QuadCalls.${addToCall ? 'closePicker' : 'close'}()">${zh() ? '取消' : 'Cancel'}</button><button class="quad-call-accept" onclick="QuadCalls.confirmParticipants(${addToCall ? 'true' : 'false'})">${addToCall ? (zh() ? '邀请加入' : 'Invite') : (zh() ? '发起通话' : 'Call')}</button></footer>
     </section></div>`;
@@ -887,6 +948,8 @@
 
   async function accept(callId) {
     if (actionBusy) return;
+    const issue = callSupportError();
+    if (issue) return alert(issue);
     actionBusy = true;
     try {
       stopIncomingAlerts(callId);
@@ -1005,7 +1068,7 @@
     if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
   }
 
-  window.QuadCalls = { start, accept, decline, end, toggleMute, toggleCamera, toggleMinimize, setTranslationMode, setTranslationLanguage, resumeTranslationAudio, close, poll, enableNotifications, pickParticipants, confirmParticipants, restoreCall, closePicker,
+  window.QuadCalls = { checkCall, start, accept, decline, end, toggleMute, toggleCamera, toggleMinimize, setTranslationMode, setTranslationLanguage, resumeTranslationAudio, close, poll, enableNotifications, pickParticipants, confirmParticipants, restoreCall, closePicker,
     startDirect: userId => start(userId),
     startGroup: () => pickParticipants(false) };
   if (window.__QUAD_CALL_TEST_MODE__) {
