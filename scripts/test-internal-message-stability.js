@@ -99,7 +99,7 @@ async function run() {
   assert.match(realtimeSource, /document\.documentElement\.lang/, 'Call UI language must follow the app language');
   assert.match(realtimeSource, /translationSidecars\.get\(key\) === sidecar/, 'Stale translation sessions must not replace a newer session');
   assert.match(realtimeSource, /Choose the language you want to hear/, 'Translation mode must wait for an explicit language selection');
-  assert(indexSource.includes('/realtime-calls.js?v=37') && mobileHtml.includes('/realtime-calls.js?v=37'), 'Call client asset marker must be bumped');
+  assert(indexSource.includes('/realtime-calls.js?v=38') && mobileHtml.includes('/realtime-calls.js?v=38'), 'Call client asset marker must be bumped');
   assert(indexSource.includes('/realtime-calls.css?v=15') && mobileHtml.includes('/realtime-calls.css?v=15'), 'Call styles asset marker must be bumped');
   assert.match(realtimeSource, /webkitSpeechRecognition/, 'Local microphone captions must use browser speech recognition without opening a second OpenAI session');
   assert.match(realtimeSource, /SpeechRecognitionPhrase/, 'Supported browsers must receive automotive-film phrase hints');

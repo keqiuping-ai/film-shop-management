@@ -23,7 +23,7 @@ const nodemailer = require('nodemailer');
 const zlib = require('zlib');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { AccessToken } = require('livekit-server-sdk');
+const { AccessToken, TrackSource } = require('livekit-server-sdk');
 const recruiting = require('./lib/recruiting');
 const { createRecruitingVideoService } = require('./lib/recruiting-video');
 const { createRecruitingInterviewAnalyzer } = require('./lib/recruiting-interview-ai');
@@ -14424,6 +14424,22 @@ async function api(req, res) {
     const callId = String(voiceCallMatch[1] || '');
     const operation = String(voiceCallMatch[2] || '');
     const configured = Boolean(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET);
+    if (req.method === 'POST' && callId === 'test-token' && !operation) {
+      if (user.role !== 'owner') return send(res, 403, { error: '服务器通话测试仅限老板账号' });
+      if (!configured) return send(res, 503, { error: '实时通话云服务尚未配置' });
+      const room = 'quad-test-' + crypto.randomUUID();
+      const issue = async publishing => {
+        const token = new AccessToken(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, {
+          identity: publishing ? 'sender' : 'receiver', ttl: '1m'
+        });
+        token.addGrant({
+          roomJoin: true, room, canPublish: publishing, canSubscribe: !publishing, canPublishData: false,
+          ...(publishing ? { canPublishSources: [TrackSource.MICROPHONE] } : {})
+        });
+        return token.toJwt();
+      };
+      return send(res, 200, { url: process.env.LIVEKIT_URL, sender: await issue(true), receiver: await issue(false) });
+    }
     if (req.method === 'GET' && !callId) {
       let expired = false;
       const cutoff = Date.now() - 45_000;

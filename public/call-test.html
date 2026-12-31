@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QUAD 语音通话测试</title>
+  <link rel="stylesheet" href="/styles.css?v=127-chat">
+</head>
+<body>
+  <main class="card" style="max-width:480px;margin:10vh auto;padding:24px">
+    <h2>QUAD 语音通话测试</h2>
+    <p>老板账号专用。测试时请对麦克风说一句话，系统会检测声音是否送达。测试不会呼叫员工。</p>
+    <button class="btn primary" id="quadStandaloneTest" type="button">测试通话</button>
+    <p role="status"></p>
+    <a href="/">返回 QUAD</a>
+  </main>
+  <script src="/livekit-client.umd.js?v=1"></script>
+  <script src="/realtime-calls.js?v=38"></script>
+</body>
+</html>

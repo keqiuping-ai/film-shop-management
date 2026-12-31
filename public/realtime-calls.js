@@ -47,7 +47,18 @@
   const me = () => context().user || null;
   const store = () => context().state || {};
   const replaceStore = value => window.setQuadCallState?.(value);
-  const request = (...args) => window.api(...args);
+  async function request(path, options) {
+    if (window.api) return window.api(path, options);
+    if (path !== '/api/voice-calls/test-token') throw new Error('Unavailable');
+    const token = localStorage.getItem('filmShopCloud.token');
+    if (!token) throw new Error('请先在此浏览器登录 QUAD。');
+    const response = await fetch(path, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(10000)
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '语音服务器连接失败');
+    return data;
+  }
   const interfaceLanguage = () => String(document.documentElement.lang || 'zh').toLowerCase();
   const zh = () => !interfaceLanguage().startsWith('en');
   const esc = value => String(value || '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
@@ -833,15 +844,83 @@
     return error.message || String(error);
   }
 
+  async function testServerAudio(mic, status) {
+    const config = await request('/api/voice-calls/test-token', { method: 'POST', body: '{}', timeoutMs: 10000 });
+    const sender = new LivekitClient.Room({ disconnectOnPageLeave: true });
+    const receiver = new LivekitClient.Room({ disconnectOnPageLeave: true });
+    let remote, timeout;
+    const test = async () => {
+      receiver.on(LivekitClient.RoomEvent.TrackSubscribed, track => {
+        if (track.kind === LivekitClient.Track.Kind.Audio) remote = track;
+      });
+      await receiver.connect(config.url, config.receiver);
+      await sender.connect(config.url, config.sender, { autoSubscribe: false });
+      await sender.localParticipant.publishTrack(mic.getAudioTracks()[0], { source: LivekitClient.Track.Source.Microphone });
+      status.textContent = zh() ? '正在验证服务器收发，请对麦克风说一句话…' : 'Checking audio delivery. Speak into the microphone…';
+      let packets = 0;
+      for (let count = 0; count < 20; count++) {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        const stats = await remote?.getRTCStatsReport();
+        const audio = [...(stats?.values() || [])].find(item => item.type === 'inbound-rtp' && item.kind === 'audio');
+        if (!audio?.packetsReceived || !audio.bytesReceived) continue;
+        packets = audio.packetsReceived;
+        if (audio.totalAudioEnergy > 0 || audio.audioLevel > 0) return true;
+      }
+      if (!packets) throw new Error(zh() ? '服务器已连接，但接收端没有收到音频。' : 'Connected, but no audio arrived.');
+      return false;
+    };
+    try {
+      const deadline = new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error(zh() ? '语音服务器连接超时。' : 'Voice server timed out.')), 22000);
+      });
+      return await Promise.race([test(), deadline]);
+    } finally {
+      clearTimeout(timeout);
+      await Promise.allSettled([sender.disconnect(), receiver.disconnect()]);
+    }
+  }
+
   async function checkCall(button) {
     const status = button.nextElementSibling;
     const issue = callSupportError();
-    if (issue) { status.textContent = issue; return; }
+    if (issue) {
+      status.textContent = issue;
+      if (!navigator.mediaDevices?.getUserMedia && button.id !== 'quadStandaloneTest') {
+        const link = document.createElement('a');
+        link.href = '/call-test.html';
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = zh() ? '打开通话检测页' : 'Open call diagnostics';
+        status.append(' ', link);
+      }
+      return;
+    }
     button.disabled = true;
-    status.textContent = zh() ? '正在测试本机音频连接…' : 'Testing local audio…';
-    let mic, sender, receiver, timeout;
+    status.textContent = zh() ? '正在检查麦克风…' : 'Checking microphone…';
+    let mic;
     try {
-      mic = await navigator.mediaDevices.getUserMedia({audio:true});
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      if (me()?.role === 'owner' || button.id === 'quadStandaloneTest') {
+        status.textContent = zh() ? '麦克风已连接，正在连接语音服务器…' : 'Microphone connected. Connecting to voice server…';
+        const heard = await testServerAudio(mic, status);
+        status.textContent = heard
+          ? (zh() ? '测试通过，接收端已收到麦克风声音。' : 'Passed. Microphone audio reached the receiver.')
+          : (zh() ? '音频已送达，但未检测到声音。请说话后重试。' : 'Audio packets arrived, but no sound detected. Speak and retry.');
+      } else {
+        await testLocalAudio(mic);
+        status.textContent = zh() ? '本机测试通过，麦克风和 WebRTC 音频连接正常。' : 'Local microphone and WebRTC audio test passed.';
+      }
+    } catch (error) {
+      status.textContent = callError(error);
+    } finally {
+      mic?.getTracks().forEach(track => track.stop());
+      button.disabled = false;
+    }
+  }
+
+  async function testLocalAudio(mic) {
+    let sender, receiver, timeout;
+    try {
       sender = new RTCPeerConnection({iceServers:[]});
       receiver = new RTCPeerConnection({iceServers:[]});
       const pending = [];
@@ -867,15 +946,10 @@
         timeout = setTimeout(() => reject(new Error(zh() ? '本机音频连接超时，请检查浏览器或网络限制。' : 'Local audio connection timed out.')), 8000);
       });
       await Promise.race([received, timedOut]);
-      status.textContent = zh() ? '本机测试通过，麦克风和 WebRTC 音频连接正常。' : 'Local microphone and WebRTC audio test passed.';
-    } catch (error) {
-      status.textContent = callError(error);
     } finally {
       clearTimeout(timeout);
-      mic?.getTracks().forEach(track => track.stop());
       sender?.close();
       receiver?.close();
-      button.disabled = false;
     }
   }
 
@@ -1082,6 +1156,11 @@
       cameraState: () => ({ enabled:cameraEnabled, busy:cameraBusy }),
       normalizeCallTranscript
     };
+  }
+  const standalone = window.location?.pathname === '/call-test.html' && document.getElementById('quadStandaloneTest');
+  if (standalone) {
+    standalone.addEventListener('click', () => checkCall(standalone));
+    return;
   }
   window.addEventListener('quad-voice-call', receiveVoiceEvent);
   document.addEventListener('pointerdown', unlockIncomingAlerts, { once:true, capture:true });
