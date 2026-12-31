@@ -16,6 +16,10 @@ let lastRenderSnapshot = '';
 let lastUserInputAt = 0;
 let markReadTimer = null;
 const chatDrafts = new Map();
+const mobileAttachmentDrafts = new Map();
+const mobileQuoteDrafts = new Map();
+const mobileHistory = new Map();
+const mobileDeletedMessages = new Set();
 const mobileMessageUploadQueue = new Map();
 // Text sends must survive background bootstrap/read refreshes just like file
 // uploads. Keep them outside `state` until the server confirms the message.
@@ -28,6 +32,7 @@ let messageRecorder = null;
 let messageAudioChunks = [];
 let messageRecordingStream = null;
 let messageVoiceHeld = false;
+let messageVoiceCancelled = false;
 let messageVoiceStarting = false;
 let messageVoiceStartedAt = 0;
 let messageVoiceTimer = null;
@@ -137,7 +142,7 @@ const I18N = {
     voiceMessage: '语音留言',
     filePrefix: '文件：',
     close: '关闭',
-    confirmDeleteMessage: '确定删除/撤销这条留言吗？',
+    confirmDeleteMessage: '确定删除这条留言？删除后所有参与者都将看不到。',
     fileReadFailed: '读取文件失败',
     attachmentLimit: '附件不能超过 8MB。',
     voiceLimit: '语音不能超过 8MB。',
@@ -269,7 +274,7 @@ const I18N = {
     voiceMessage: 'Voice message',
     filePrefix: 'File: ',
     close: 'Close',
-    confirmDeleteMessage: 'Delete or revoke this message?',
+    confirmDeleteMessage: 'Delete this message for everyone in the conversation?',
     fileReadFailed: 'Failed to read file',
     attachmentLimit: 'Attachment cannot exceed 8MB.',
     voiceLimit: 'Voice message cannot exceed 8MB.',
@@ -454,7 +459,7 @@ async function api(path, options = {}) {
   const revision = String(res.headers.get('x-data-revision') || '');
   // sync-status must compare the server revision with the revision from the
   // last actual snapshot. Updating it here first would hide every change.
-  if (revision && path !== '/api/sync-status') lastDataRevision = revision;
+  if (revision && path !== '/api/sync-status' && !path.startsWith('/api/messages?')) lastDataRevision = revision;
   return body;
 }
 
@@ -479,6 +484,16 @@ async function login() {
 function logout(clear = true) {
   if (clear) api('/api/logout', { method: 'POST' }).catch(() => {});
   token = '';
+  chatDrafts.clear();
+  mobileHistory.clear();
+  mobileMessageSendQueue.clear();
+  for (const pending of mobileMessageUploadQueue.values()) URL.revokeObjectURL(pending.localUrl);
+  mobileMessageUploadQueue.clear();
+  mobileQuoteDrafts.clear();
+  mobileDeletedMessages.clear();
+  for (const files of mobileAttachmentDrafts.values()) files.forEach(file => { if (file.preview) URL.revokeObjectURL(file.preview); });
+  mobileAttachmentDrafts.clear();
+  document.getElementById('mobileChatSearch')?.remove();
   localStorage.removeItem('filmShopCloud.token');
   state = null;
   user = null;
@@ -620,7 +635,7 @@ function isEditableElement(element) {
 
 function saveActiveChatDraft() {
   const input = document.getElementById('messageText');
-  if (input && activeUserId) chatDrafts.set(activeUserId, input.value);
+  if (input?.dataset.threadId) chatDrafts.set(input.dataset.threadId, input.value);
 }
 
 function chatDraft(userId) {
@@ -740,8 +755,12 @@ function keepMobileChatAtLatest() {
   const thread = document.getElementById('thread');
   if (!thread) return;
   const conversationId = activeUserId;
+  let following = true;
+  thread.addEventListener('scroll', () => {
+    following = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+  });
   const scrollToLatest = () => {
-    if (!thread.isConnected || tab !== 'chat' || chatListMode || activeUserId !== conversationId) return;
+    if (!following || !thread.isConnected || tab !== 'chat' || chatListMode || activeUserId !== conversationId) return;
     thread.scrollTop = thread.scrollHeight;
   };
 
@@ -779,6 +798,10 @@ function render(options = {}) {
     lastRenderSnapshot = snapshot;
     return;
   }
+  const oldThread = document.getElementById('thread');
+  const preservePosition = tab === 'chat' && !chatListMode && oldThread?.dataset.threadId === activeUserId
+    && oldThread.scrollHeight - oldThread.clientHeight - oldThread.scrollTop >= 80;
+  const previousTop = oldThread?.scrollTop;
   view.classList.toggle('chat-view', tab === 'chat');
   document.getElementById('app')?.classList.toggle('module-open', tab !== 'home');
   if (tab === 'home') view.innerHTML = homeHtml();
@@ -792,7 +815,8 @@ function render(options = {}) {
   if (tab === 'me') view.innerHTML = moduleBar(t('me')) + meHtml();
   lastRenderSnapshot = snapshot;
   if (tab === 'chat') {
-    keepMobileChatAtLatest();
+    if (preservePosition) document.getElementById('thread').scrollTop = previousTop;
+    else keepMobileChatAtLatest();
     scheduleActiveConversationRead();
   }
 }
@@ -926,13 +950,102 @@ function chatListUsers() {
     .sort((a, b) => String(b.latest?.createdAt || '').localeCompare(String(a.latest?.createdAt || '')));
 }
 
+function mobileThreadMessages(id) {
+  const current = conversation(id);
+  const seen = new Set(current.map(message => message.id));
+  const earlier = (mobileHistory.get(id)?.messages || []).filter(message => !seen.has(message.id));
+  return [...earlier, ...current].filter(message => !mobileDeletedMessages.has(message.id))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+}
+
+function mobileHistoryButton(id) {
+  const page = mobileHistory.get(id);
+  if (!(page ? page.hasMore : state.historyThreads?.includes(id))) return '';
+  return `<button type="button" class="mobile-chat-more" onclick="loadMobileHistory()">${lang === 'zh' ? '加载更早消息' : 'Load earlier messages'}</button>`;
+}
+
+async function loadMobileHistory() {
+  const id = activeUserId;
+  const button = document.querySelector('#thread .mobile-chat-more');
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  const previous = mobileHistory.get(id);
+  const before = previous?.nextBefore || conversation(id).find(message => !message.pending)?.id;
+  const query = new URLSearchParams({threadId:id});
+  if (before) query.set('before', before);
+  try {
+    const page = await api('/api/messages?' + query);
+    if (!state || activeUserId !== id || !button.isConnected) return;
+    const thread = document.getElementById('thread');
+    const oldHeight = thread.scrollHeight;
+    const oldTop = thread.scrollTop;
+    mobileHistory.set(id, {...page, messages:[...page.messages, ...(previous?.messages || [])]});
+    const messages = mobileThreadMessages(id);
+    const index = new Map(messages.map(message => [message.id, message]));
+    thread.innerHTML = mobileHistoryButton(id) + messages.map(message => messageHtml(message, index)).join('');
+    thread.scrollTop = oldTop + thread.scrollHeight - oldHeight;
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function openMobileChatSearch() {
+  const dialog = document.createElement('dialog');
+  dialog.id = 'mobileChatSearch';
+  dialog.innerHTML = `<form>
+    <input type="search" required placeholder="${lang === 'zh' ? '搜消息或文件名' : 'Search messages or files'}">
+    <button type="submit">${lang === 'zh' ? '搜索' : 'Search'}</button>
+    <button type="button" onclick="this.closest('dialog').close()">${lang === 'zh' ? '关闭' : 'Close'}</button>
+  </form><div class="mobile-chat-results"></div>`;
+  const threadId = activeUserId;
+  const results = dialog.querySelector('.mobile-chat-results');
+  let requestNumber = 0;
+  async function search(keyword, before = '') {
+    const request = ++requestNumber;
+    if (!before) results.textContent = lang === 'zh' ? '搜索中…' : 'Searching…';
+    const query = new URLSearchParams({threadId, q:keyword});
+    if (before) query.set('before', before);
+    try {
+      const page = await api('/api/messages?' + query);
+      if (!dialog.isConnected || request !== requestNumber) return;
+      if (!before) results.replaceChildren();
+      results.querySelector('.mobile-chat-more')?.remove();
+      results.insertAdjacentHTML('beforeend', page.messages.reverse().map(message => messageHtml(message)).join(''));
+      if (!results.childElementCount) results.textContent = lang === 'zh' ? '没有匹配的消息' : 'No matches';
+      if (page.hasMore) {
+        const more = document.createElement('button');
+        more.className = 'mobile-chat-more';
+        more.textContent = lang === 'zh' ? '更多结果' : 'More results';
+        more.onclick = () => {
+          more.disabled = true;
+          search(keyword, page.nextBefore);
+        };
+        results.append(more);
+      }
+    } catch (err) {
+      if (dialog.isConnected && request === requestNumber) results.textContent = err.message;
+    }
+  }
+  dialog.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    const keyword = dialog.querySelector('input').value.trim();
+    if (keyword) search(keyword);
+  };
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function chatHtml() {
   const users = chatListUsers();
   activeUserId = activeUserId || GROUP_CHAT_ID;
   const active = users.find(item => item.id === activeUserId) || users[0];
   if (!active) return `<div class="panel"><div class="panel-body">${t('noStaff')}</div></div>`;
   activeUserId = active.id;
-  const thread = conversation(activeUserId);
+  const thread = mobileThreadMessages(activeUserId);
+  const threadIndex = new Map(thread.map(message => [message.id, message]));
   return `<div class="chat-layout ${chatListMode ? 'list-mode' : 'detail-mode'}">
     <section class="wechat-list-pane">
       ${moduleBar(lang === 'zh' ? '消息' : 'Messages')}
@@ -953,10 +1066,12 @@ function chatHtml() {
     </section>
     <section class="wechat-chat-pane">
       <div class="mobile-chat-head"><button type="button" class="mobile-back" onclick="showChatList()" aria-label="${lang === 'zh' ? '返回消息列表' : 'Back to conversations'}">‹</button><span>${avatarHtml(active)}<strong>${escapeHtml(active.name || active.email)}</strong></span>${active.id === GROUP_CHAT_ID || (active.virtual !== true && active.voiceCallEnabled !== false) ? `<button class="chat-call-head" type="button" onclick="QuadCalls.enableNotifications(); ${active.id === GROUP_CHAT_ID ? 'QuadCalls.startGroup()' : `QuadCalls.startDirect('${active.id}')`}">📞</button>` : ''}</div>
-      <div class="thread" id="thread">
-      ${thread.length ? thread.map(messageHtml).join('') : `<p class="hint">${t('noMessages')}</p>`}
+      <div class="thread" id="thread" data-thread-id="${escapeHtml(activeUserId)}">
+      ${mobileHistoryButton(activeUserId)}
+      ${thread.length ? thread.map(message => messageHtml(message, threadIndex)).join('') : `<p class="hint">${t('noMessages')}</p>`}
       </div>
       <div class="chat-tools">
+      <button type="button" onclick="openMobileChatSearch()">${lang === 'zh' ? '查记录' : 'Search chat'}</button>
       <button onclick="document.getElementById('mobileImageInput').click()">${t('image')}</button>
       <button onclick="document.getElementById('mobileVideoInput').click()">${t('video')}</button>
       <button onclick="document.getElementById('mobileFileInput').click()">${t('file')}</button>
@@ -964,16 +1079,17 @@ function chatHtml() {
         onpointerdown="startVoiceMessage(event)"
         onpointerup="finishVoiceMessage(event)"
         onpointercancel="cancelVoiceMessage(event)"
-        onlostpointercapture="finishVoiceMessage(event)"
+        onlostpointercapture="cancelVoiceMessage(event)"
         oncontextmenu="event.preventDefault()"
         aria-label="${lang === 'zh' ? '按住说话，松开发送' : 'Hold to talk, release to send'}">${lang === 'zh' ? '🎙️ 按住说话' : '🎙️ Hold to talk'}</button>
       <button class="message-ai-button" type="button" onclick="openMobileMessageAnalysis()">✨ ${lang === 'zh' ? 'AI 分析' : 'AI analysis'}</button>
-      <input class="hidden" id="mobileImageInput" type="file" accept="image/*" onchange="sendMessageFile(this.files[0], 'image'); this.value='';" />
-      <input class="hidden" id="mobileVideoInput" type="file" accept="video/*" onchange="sendMessageFile(this.files[0], 'video'); this.value='';" />
-      <input class="hidden" id="mobileFileInput" type="file" onchange="sendMessageFile(this.files[0], 'file'); this.value='';" />
+      <input class="hidden" id="mobileImageInput" type="file" accept="image/*" multiple onchange="stageMobileAttachments([...this.files], 'image'); this.value='';" />
+      <input class="hidden" id="mobileVideoInput" type="file" accept="video/*" multiple onchange="stageMobileAttachments([...this.files], 'video'); this.value='';" />
+      <input class="hidden" id="mobileFileInput" type="file" multiple onchange="stageMobileAttachments([...this.files], 'file'); this.value='';" />
       </div>
+      <div id="mobileAttachmentDraft">${mobileAttachmentDraftHtml()}</div>
       <div class="chat-send">
-      <textarea id="messageText" placeholder="${t('messagePlaceholder')}" oninput="saveActiveChatDraft(); markUserInput();" oncompositionstart="markUserInput();" oncompositionend="saveActiveChatDraft(); markUserInput();">${escapeHtml(chatDraft(activeUserId))}</textarea>
+      <textarea id="messageText" data-thread-id="${escapeHtml(activeUserId)}" placeholder="${t('messagePlaceholder')}" oninput="saveActiveChatDraft(); markUserInput();" oncompositionstart="markUserInput();" oncompositionend="saveActiveChatDraft(); markUserInput();">${escapeHtml(chatDraft(activeUserId))}</textarea>
       <button class="primary" onclick="sendMessage()">${t('send')}</button>
       </div>
     </section>
@@ -1064,9 +1180,13 @@ async function selectChatUser(id) {
 window.getQuadCallContext = () => ({ user, state });
 window.setQuadCallState = value => { state = value; };
 
-function messageHtml(message) {
+function messageHtml(message, threadIndex) {
+  const quote = threadIndex?.get(message.replyToId);
+  const quoteText = quote ? `${quote.fromName || ''} ${messagePreview(quote)}` : (lang === 'zh' ? '原消息不可见' : 'Original message unavailable');
   const mine = message.fromUserId === user?.id;
-  const read = mine ? ` · ${message.scope === 'group' ? t('sent') : (message.readAt ? t('read') : t('unread'))}` : '';
+  const readers = new Set((message.readByUserIds || []).filter(id => id !== message.fromUserId)).size;
+  const groupRead = lang === 'zh' ? `已读 ${readers} 人` : `Read by ${readers}`;
+  const read = mine ? ` · ${message.scope === 'group' ? groupRead : (message.readAt ? t('read') : t('unread'))}` : '';
   const sender = (state.messageUsers || state.users || []).find(item => item.id === message.fromUserId) || { name: message.fromName || '' };
   const aiTranslation = String(message.aiTranslation?.text || '').trim();
   const translationLanguage = message.aiTranslation?.targetLanguage === 'en' ? 'en' : 'zh-CN';
@@ -1074,10 +1194,16 @@ function messageHtml(message) {
     ? (lang === 'zh' ? 'AI 英文' : 'AI English')
     : (lang === 'zh' ? 'AI 中文' : 'AI Chinese');
   return `<div class="message-line ${mine ? 'mine' : ''}">${!mine ? avatarHtml(sender) : ''}<div class="bubble ${mine ? 'mine' : ''}">
-    ${mine ? (message.pending ? (message.failed ? `<button class="mobile-message-retry" onclick="${message.queueType === 'text' ? 'retryMobileMessageSend' : 'retryMobileMessageUpload'}('${message.id}')">${lang === 'zh' ? '重试' : 'Retry'}</button>` : '') : `<button class="delete" onclick="deleteMessage('${message.id}')">×</button>`) : ''}
+    ${message.pending && message.failed ? `<button class="mobile-message-retry" onclick="${message.queueType === 'text' ? 'retryMobileMessageSend' : 'retryMobileMessageUpload'}('${message.id}')">${lang === 'zh' ? '重试' : 'Retry'}</button>` : ''}
+    ${threadIndex && !message.pending && state.canDeleteInternalMessages === true ? `<button class="delete" aria-label="${lang === 'zh' ? '删除消息' : 'Delete message'}" onclick="deleteMessage('${escapeHtml(message.id)}')">×</button>` : ''}
+    ${message.replyToId ? `<div class="mobile-message-quote">${escapeHtml(quoteText)}</div>` : ''}
     ${message.text ? `<div class="mobile-message-text">${escapeHtml(message.text || '')}</div>` : ''}
     ${aiTranslation ? `<div class="mobile-message-ai-translation" lang="${translationLanguage}"><span>${translationLabel}</span>${escapeHtml(aiTranslation)}</div>` : ''}
     ${messageAttachmentHtml(message.attachment)}
+    ${threadIndex && !message.pending ? `<div class="mobile-message-actions" data-id="${escapeHtml(message.id)}">
+      <button type="button" onclick="quoteMobileMessage(this.parentNode.dataset.id)">${lang === 'zh' ? '引用' : 'Reply'}</button>
+      ${!message.attachment?.expired ? `<button type="button" onclick="forwardMobileMessage(this.parentNode.dataset.id)">${lang === 'zh' ? '转发' : 'Forward'}</button>` : ''}
+    </div>` : ''}
     <small>${mine ? t('self') : escapeHtml(message.fromName || '')} · ${fmtDateTime(message.createdAt)}${message.pending ? ` · ${message.failed ? (lang === 'zh' ? '发送失败，可重试' : 'Failed, tap retry') : (message.queueType === 'upload' ? (lang === 'zh' ? '正在上传并发送…' : 'Uploading and sending…') : (lang === 'zh' ? '正在发送…' : 'Sending…'))}` : read}</small>
   </div>${mine ? avatarHtml(user) : ''}</div>`;
 }
@@ -1093,7 +1219,7 @@ function avatarHtml(item) {
 }
 
 function messageAttachmentHtml(attachment) {
-  const src = attachment?.url || attachment?.dataUrl;
+  const src = escapeHtml(attachment?.url || attachment?.dataUrl || '');
   if (!src) return '';
   const name = escapeHtml(attachment.name || 'attachment');
   if (attachment.kind === 'image') {
@@ -1166,12 +1292,25 @@ async function markRead(fromUserId) {
 async function sendMessage() {
   const input = document.getElementById('messageText');
   const text = input.value.trim();
-  if (!text || !activeUserId) return;
   const draftUserId = activeUserId;
+  const senderId = user?.id;
+  const files = mobileAttachmentDrafts.get(draftUserId) || [];
+  if (!draftUserId || (!text && !files.length)) return;
+  if (text.length > 2000) return alert(lang === 'zh' ? '留言不能超过 2000 个字' : 'Maximum 2,000 characters');
+  const replyToId = mobileQuoteDrafts.get(draftUserId)?.id;
   input.value = '';
   chatDrafts.delete(draftUserId);
   lastUserInputAt = 0;
-  queueMobileTextMessage(text, draftUserId);
+  mobileQuoteDrafts.delete(draftUserId);
+  mobileAttachmentDrafts.delete(draftUserId);
+  if (!files.length) return queueMobileTextMessage(text, draftUserId, replyToId);
+  for (const [index, item] of files.entries()) {
+    if (item.preview) URL.revokeObjectURL(item.preview);
+    if (user?.id !== senderId) continue;
+    const pendingId = queueMobileMessageUpload(item.file, item.kind, draftUserId,
+      index === 0 ? text : '', index === 0 ? replyToId : undefined);
+    await runMobileMessageUpload(pendingId);
+  }
 }
 
 function mobileMessagesForState(snapshot, otherUserId) {
@@ -1191,7 +1330,8 @@ function mobileMessagesForState(snapshot, otherUserId) {
 
 function preserveMobileMessageSnapshot(nextState, threadId = activeUserId) {
   if (!state || !nextState || !threadId) return nextState;
-  const visibleBefore = mobileMessagesForState(state, threadId);
+  if (mobileDeletedMessages.size) nextState.messages = (nextState.messages || []).filter(message => !mobileDeletedMessages.has(message.id));
+  const visibleBefore = mobileMessagesForState(state, threadId).filter(message => !mobileDeletedMessages.has(message.id));
   const visibleAfter = mobileMessagesForState(nextState, threadId);
   if (!visibleBefore.length) return nextState;
   // Upload and background refresh requests can overlap on mobile networks. A
@@ -1215,15 +1355,15 @@ function preserveMobileMessageSnapshot(nextState, threadId = activeUserId) {
   }
   return {
     ...nextState,
-    messages: state.messages,
+    messages: (state.messages || []).filter(message => !mobileDeletedMessages.has(message.id)),
     messageUsers: Array.isArray(nextState.messageUsers) && nextState.messageUsers.length
       ? nextState.messageUsers
       : state.messageUsers
   };
 }
 
-function queueMobileTextMessage(text, targetUserId) {
-  if (!String(text || '').trim() || !targetUserId) return;
+function queueMobileTextMessage(text, targetUserId, replyToId, attachment = null) {
+  if ((!String(text || '').trim() && !attachment) || !targetUserId) return;
   const isGroup = targetUserId === GROUP_CHAT_ID || targetUserId === CUSTOMER_CODEX_ID;
   const groupId = targetUserId === CUSTOMER_CODEX_ID ? CUSTOMER_CODEX_GROUP_ID : 'all-staff';
   const pendingId = `mobile-text-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -1231,7 +1371,7 @@ function queueMobileTextMessage(text, targetUserId) {
     id: pendingId, clientRequestId: pendingId, queueType: 'text', pending: true, failed: false,
     scope: isGroup ? 'group' : 'direct', groupId: isGroup ? groupId : '',
     fromUserId: user?.id, fromName: user?.name || user?.email || '',
-    toUserId: isGroup ? '' : targetUserId, text: String(text || '').trim(), attachment: null,
+    toUserId: isGroup ? '' : targetUserId, text: String(text || '').trim(), replyToId, attachment,
     createdAt: new Date().toISOString(), readAt: '', readByUserIds: isGroup ? [user?.id] : []
   });
   render({ preserveActiveInput: false });
@@ -1248,15 +1388,15 @@ async function runMobileMessageSend(pendingId) {
     const result = await api('/api/messages', {
       method: 'POST',
       body: JSON.stringify(queued.scope === 'group'
-        ? { groupId: queued.groupId, text: queued.text, clientRequestId: pendingId }
-        : { toUserId: queued.toUserId, text: queued.text, clientRequestId: pendingId })
+        ? { groupId: queued.groupId, text: queued.text, attachment: queued.attachment, replyToId: queued.replyToId, clientRequestId: pendingId }
+        : { toUserId: queued.toUserId, text: queued.text, attachment: queued.attachment, replyToId: queued.replyToId, clientRequestId: pendingId })
     });
     const threadId = queued.scope === 'group'
       ? (queued.groupId === CUSTOMER_CODEX_GROUP_ID ? CUSTOMER_CODEX_ID : GROUP_CHAT_ID)
       : queued.toUserId;
+    if (mobileMessageSendQueue.get(pendingId) !== queued) return;
     state = preserveMobileMessageSnapshot({ ...state, ...result }, threadId);
     mobileMessageSendQueue.delete(pendingId);
-    chatDrafts.delete(threadId);
     renderAuth();
     if (tab === 'chat' && !messageRecorder && !messageVoiceStarting) render({ preserveActiveInput: false });
     showMobileVoiceFeedback(t('sent'));
@@ -1315,21 +1455,91 @@ async function postMessage({ text = '', attachment = null }, targetUserId = acti
   if (!messageRecorder && !messageVoiceStarting) render({ preserveActiveInput: false });
 }
 
-async function sendMessageFile(file, kind) {
-  if (!file || !activeUserId) return;
-  if (kind === 'image') {
-    try { file = await optimizeMobileImage(file); }
-    catch (err) { alert(err.message); return; }
-  }
-  const max = kind === 'video' ? 50 * 1024 * 1024 : kind === 'file' ? 5 * 1024 * 1024 : MAX_MESSAGE_ATTACHMENT_BYTES;
-  if (file.size > max) {
-    alert(t('attachmentLimit'));
-    return;
-  }
-  queueMobileMessageUpload(file, kind, activeUserId);
+function updateMobileAttachmentDraft() {
+  const panel = document.getElementById('mobileAttachmentDraft');
+  if (panel) panel.innerHTML = mobileAttachmentDraftHtml();
 }
 
-function queueMobileMessageUpload(file, kind, targetUserId) {
+function quoteMobileMessage(id) {
+  const message = mobileThreadMessages(activeUserId).find(row => row.id === id);
+  if (!message) return;
+  mobileQuoteDrafts.set(activeUserId, message);
+  updateMobileAttachmentDraft();
+  document.getElementById('messageText')?.focus();
+}
+
+function forwardMobileMessage(id) {
+  const message = mobileThreadMessages(activeUserId).find(row => row.id === id);
+  if (!message || message.attachment?.expired) return;
+  const dialog = document.createElement('dialog');
+  dialog.id = 'mobileChatSearch';
+  const people = chatListUsers();
+  dialog.innerHTML = `<form>
+    <select required aria-label="${lang === 'zh' ? '转发给' : 'Forward to'}">
+      <option value="">${lang === 'zh' ? '选择接收人' : 'Select recipient'}</option>
+      ${people.map(person => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.name || person.email)}</option>`).join('')}
+    </select>
+    <button type="submit">${lang === 'zh' ? '转发' : 'Forward'}</button>
+    <button type="button" onclick="this.closest('dialog').close()">${lang === 'zh' ? '取消' : 'Cancel'}</button>
+  </form><p class="mobile-message-text">${escapeHtml(message.text || message.attachment?.name || messagePreview(message))}</p>`;
+  dialog.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    const target = people.find(person => person.id === dialog.querySelector('select').value);
+    if (!target) return;
+    const name = target.name || target.email;
+    if (!confirm(lang === 'zh' ? `确认转发这条消息给“${name}”？` : `Forward this message to ${name}?`)) return;
+    dialog.close();
+    queueMobileTextMessage(message.text, target.id, undefined, message.attachment);
+  };
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function mobileAttachmentDraftHtml() {
+  const quote = mobileQuoteDrafts.get(activeUserId);
+  const files = mobileAttachmentDrafts.get(activeUserId) || [];
+  return `${quote ? `<div class="mobile-message-quote">
+    <span>${escapeHtml(quote.fromName || '')} ${escapeHtml(messagePreview(quote))}</span>
+    <button type="button" onclick="mobileQuoteDrafts.delete(activeUserId);updateMobileAttachmentDraft()">×</button>
+  </div>` : ''}
+  ${files.map((item, index) => `<div class="mobile-file-preview">
+    ${item.preview ? `<img src="${escapeHtml(item.preview)}" alt="">` : ''}
+    <span>${escapeHtml(item.file.name)}</span>
+    <button type="button" onclick="removeMobileAttachment(${index})" aria-label="${lang === 'zh' ? '移除附件' : 'Remove attachment'}">×</button>
+  </div>`).join('')}`;
+}
+
+function removeMobileAttachment(index) {
+  const files = mobileAttachmentDrafts.get(activeUserId);
+  const item = files?.splice(index, 1)[0];
+  if (item?.preview) URL.revokeObjectURL(item.preview);
+  updateMobileAttachmentDraft();
+}
+
+async function stageMobileAttachments(files, kind) {
+  const id = activeUserId;
+  const userId = user?.id;
+  if (!id || !userId) return;
+  for (let file of files) {
+    if (kind === 'image') {
+      try { file = await optimizeMobileImage(file); }
+      catch (err) { alert(err.message); continue; }
+    }
+    if (user?.id !== userId) return;
+    const max = kind === 'video' ? 50 * 1024 * 1024 : kind === 'file' ? 5 * 1024 * 1024 : MAX_MESSAGE_ATTACHMENT_BYTES;
+    if (file.size > max) {
+      alert(t('attachmentLimit'));
+      continue;
+    }
+    const draft = mobileAttachmentDrafts.get(id) || [];
+    draft.push({file, kind, preview: kind === 'image' ? URL.createObjectURL(file) : ''});
+    mobileAttachmentDrafts.set(id, draft);
+    if (id === activeUserId) updateMobileAttachmentDraft();
+  }
+}
+
+function queueMobileMessageUpload(file, kind, targetUserId, text, replyToId) {
   if (!file || !targetUserId) return;
   const isGroup = targetUserId === GROUP_CHAT_ID || targetUserId === CUSTOMER_CODEX_ID;
   const groupId = targetUserId === CUSTOMER_CODEX_ID ? CUSTOMER_CODEX_GROUP_ID : 'all-staff';
@@ -1339,7 +1549,7 @@ function queueMobileMessageUpload(file, kind, targetUserId) {
     id: pendingId, clientRequestId: pendingId, queueType: 'upload', pending: true, failed: false, file, kind, localUrl,
     scope: isGroup ? 'group' : 'direct', groupId: isGroup ? groupId : '',
     fromUserId: user?.id, fromName: user?.name || user?.email || '',
-    toUserId: isGroup ? '' : targetUserId, text: '',
+    toUserId: isGroup ? '' : targetUserId, text, replyToId,
     attachment: { kind, name: file.name || kind, type: file.type || 'application/octet-stream', size: file.size, url: localUrl },
     createdAt: new Date().toISOString(), readAt: '', readByUserIds: isGroup ? [user?.id] : []
   });
@@ -1347,7 +1557,7 @@ function queueMobileMessageUpload(file, kind, targetUserId) {
   // so the optimistic image and its confirmed replacement render immediately.
   lastUserInputAt = 0;
   render({ preserveActiveInput: false });
-  void runMobileMessageUpload(pendingId);
+  return pendingId;
 }
 
 async function runMobileMessageUpload(pendingId) {
@@ -1364,6 +1574,7 @@ async function runMobileMessageUpload(pendingId) {
       },
       body: queued.file
     });
+    if (mobileMessageUploadQueue.get(pendingId) !== queued) return;
     const attachment = {
       kind: queued.kind, name: uploaded.name || queued.file.name || queued.kind,
       type: uploaded.type || queued.file.type || 'application/octet-stream',
@@ -1372,12 +1583,13 @@ async function runMobileMessageUpload(pendingId) {
     const sentState = await api('/api/messages', {
       method: 'POST',
       body: JSON.stringify(queued.scope === 'group'
-        ? { groupId: queued.groupId, attachment, clientRequestId: pendingId }
-        : { toUserId: queued.toUserId, attachment, clientRequestId: pendingId })
+        ? { groupId: queued.groupId, attachment, text:queued.text, replyToId:queued.replyToId, clientRequestId: pendingId }
+        : { toUserId: queued.toUserId, attachment, text:queued.text, replyToId:queued.replyToId, clientRequestId: pendingId })
     });
     const threadId = queued.scope === 'group'
       ? (queued.groupId === CUSTOMER_CODEX_GROUP_ID ? CUSTOMER_CODEX_ID : GROUP_CHAT_ID)
       : queued.toUserId;
+    if (mobileMessageUploadQueue.get(pendingId) !== queued) return;
     state = preserveMobileMessageSnapshot({ ...state, ...sentState }, threadId);
     URL.revokeObjectURL(queued.localUrl);
     mobileMessageUploadQueue.delete(pendingId);
@@ -1387,7 +1599,7 @@ async function runMobileMessageUpload(pendingId) {
   } catch (err) {
     queued.failed = true;
     queued.error = String(err?.message || err || '');
-    if (tab === 'chat' && !chatListMode) render({ preserveActiveInput: true });
+    if (tab === 'chat' && !chatListMode) render({ preserveActiveInput: false });
   }
 }
 
@@ -1444,6 +1656,7 @@ async function startVoiceMessage(event) {
     alert(lang === 'zh' ? '这个浏览器不支持语音录制。' : 'This browser does not support voice recording.');
     return;
   }
+  messageVoiceCancelled = false;
   messageVoiceHeld = true;
   messageVoiceStarting = true;
   try { event?.currentTarget?.setPointerCapture?.(event.pointerId); } catch {}
@@ -1473,7 +1686,10 @@ async function startVoiceMessage(event) {
       messageVoiceStarting = false;
       messageVoiceHeld = false;
       stopMobileVoiceTimer();
-      if (!blob.size) return;
+      if (messageVoiceCancelled || !blob.size) {
+        updateMobileVoiceButton();
+        return;
+      }
       if (blob.size > MAX_MESSAGE_ATTACHMENT_BYTES) {
         updateMobileVoiceButton();
         alert(t('voiceLimit'));
@@ -1519,19 +1735,23 @@ async function startVoiceMessage(event) {
 
 function finishVoiceMessage(event) {
   event?.preventDefault?.();
-  if (!messageVoiceHeld && !messageVoiceStarting) return;
+  if (!messageVoiceHeld) return;
   messageVoiceHeld = false;
   if (messageRecorder?.state === 'recording') messageRecorder.stop();
 }
 
 function cancelVoiceMessage(event) {
+  if (!messageVoiceHeld) return;
+  messageVoiceCancelled = true;
   finishVoiceMessage(event);
 }
 
 async function deleteMessage(messageId) {
-  if (!confirm(t('confirmDeleteMessage'))) return;
+  if (state?.canDeleteInternalMessages !== true || !confirm(t('confirmDeleteMessage'))) return;
   try {
     await api(`/api/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' });
+    mobileDeletedMessages.add(messageId);
+    if (mobileQuoteDrafts.get(activeUserId)?.id === messageId) mobileQuoteDrafts.delete(activeUserId);
     state = await api('/api/mobile/bootstrap');
     renderAuth();
     render();

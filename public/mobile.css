@@ -300,7 +300,7 @@ button {
 .wechat-list-pane,
 .wechat-chat-pane { height: 100%; min-height: 0; overflow: hidden; }
 .wechat-list-pane { display: grid; grid-template-rows: auto auto minmax(0,1fr); background: white; }
-.wechat-chat-pane { display: grid; grid-template-rows: auto minmax(0,1fr) auto auto; background: #ededed; }
+.wechat-chat-pane { display: grid; grid-template-rows: auto minmax(0,1fr) auto auto auto; background: #ededed; }
 .chat-layout.list-mode .wechat-chat-pane { display: none; }
 .chat-layout.detail-mode .wechat-list-pane { display: none; }
 .wechat-search {
@@ -1298,3 +1298,93 @@ button {
 .sales-my-customers-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:15px;border:1px solid #8bd8e3;border-radius:18px;background:linear-gradient(145deg,#eefcfd,#f8ffff)}
 .sales-my-customers-summary>div:first-child{display:grid;gap:3px}.sales-my-customers-summary small{color:#087f8f;font-weight:800}.sales-my-customers-summary b{font-size:19px}.sales-my-customers-summary span{color:#667085;font-size:13px}.sales-my-customers-summary>div:last-child{display:grid;gap:7px}.sales-my-customers-summary button,.sales-my-customers-toolbar button{min-height:42px;padding:8px 12px;border-color:#9bcfd6;background:#fff;color:#087f8f;font-size:12px;font-weight:850}.sales-my-customers-summary button.primary,.sales-my-customers-toolbar button.primary{border-color:#07899a;background:#07899a;color:#fff}.sales-my-customers-toolbar{position:sticky;top:78px;z-index:10;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;border:1px solid #dbe5e8;border-radius:14px;background:rgba(247,251,252,.94);backdrop-filter:blur(10px)}.sales-my-customers-list>header>i{width:auto;min-width:34px;padding:0 8px}.sales-created-at{margin-top:5px;color:#667085!important;font-size:11px!important}
 @media(max-width:420px){.sales-my-customers-summary{grid-template-columns:1fr}.sales-my-customers-summary>div:last-child{grid-template-columns:1fr 1fr}}
+
+.mobile-chat-more {
+  display: block;
+  margin: 0 auto 14px;
+  padding: 7px 14px;
+  color: var(--brand);
+  border: 1px solid #cbd9df;
+  background: #fff;
+  border-radius: 12px;
+}
+#mobileChatSearch {
+  width: min(94vw, 540px);
+  max-height: 80dvh;
+  padding: 14px;
+  border: 0;
+  border-radius: 16px;
+  background: #f4f7f8;
+  color: #1f2d36;
+  overflow-wrap: anywhere;
+}
+#mobileChatSearch::backdrop { background: rgb(10 29 39 / 45%); }
+#mobileChatSearch form {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+#mobileChatSearch form button { padding: 7px 10px; }
+#mobileChatSearch input, #mobileChatSearch select { min-width: 0; }
+#mobileAttachmentDraft {
+  max-height: 22dvh;
+  overflow: auto;
+  background: #f7f7f7;
+}
+.mobile-file-preview, #mobileAttachmentDraft .mobile-message-quote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+.mobile-file-preview img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+#mobileAttachmentDraft span {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#mobileAttachmentDraft button {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.mobile-message-quote {
+  color: #485d68;
+  background: rgb(255 255 255 / 55%);
+  border-left: 3px solid var(--brand);
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.bubble .mobile-message-quote {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.mobile-message-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 3px;
+}
+.mobile-message-actions button {
+  padding: 0;
+  border: 0;
+  min-height: 30px;
+  background: transparent;
+  font-size: 12px;
+  color: #314e58;
+}
+
+body:has(.chat-layout.detail-mode) #websiteStaffLaunch { display: none; }

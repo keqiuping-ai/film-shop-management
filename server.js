@@ -62,7 +62,6 @@ const MAX_CLOUD_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_CLOUD_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_CLOUD_VIDEO_SECONDS = 5 * 60;
 const MAX_INTERNAL_MESSAGE_VIDEO_SECONDS = 30;
-const INTERNAL_MESSAGE_VIDEO_RETENTION_MS = 5 * 24 * 60 * 60 * 1000;
 const MAX_TWILIO_IMAGE_BYTES = 4.5 * 1024 * 1024;
 const MEDIA_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
 const CUSTOM_PRINTED_FILM_SKU = 'CUSTOM-PRINTED-FILM';
@@ -1608,7 +1607,6 @@ function applyFormalDataReset() {
   db.leads = [];
   db.expenses = [];
   db.movements = [];
-  db.messages = [];
   db.clockRecords = [];
   db.leaveRequests = [];
   db.auditLogs = [];
@@ -2384,7 +2382,7 @@ function sanitizeDbForUser(db, user, options = {}) {
       ? db.users.map(item => safeUser(item, { includeEmployment: user?.role === 'owner' }))
       : [safeUser(user)],
     messageUsers: messageUsersFor(db, user),
-    messages: messagesForUser(db, user),
+    ...internalMessageSnapshot(db, user),
     messageAnalyses: messageAnalysesForUser(db, user),
     voiceCalls: voiceCallsForUser(db, user),
     personalNotes: (db.personalNotes || []).filter(item => personalNoteVisibleTo(item, user)).map(item => personalNoteForUser(db, item, user)),
@@ -2451,20 +2449,70 @@ function sanitizeDbForUser(db, user, options = {}) {
   };
 }
 
+function canDeleteInternalMessages(db, user) {
+  if (user?.role !== 'owner' || user.active === false) return false;
+  const owners = db.users.filter(row => row.role === 'owner' && row.active !== false);
+  return owners.length === 1 && owners[0].id === user.id;
+}
+
+function internalMessageThreadId(message, userId) {
+  if (!userId || message.groupId === CUSTOMER_CODEX_GROUP_ID
+    || message.fromUserId === CUSTOMER_CODEX_USER.id || message.toUserId === CUSTOMER_CODEX_USER.id) return '';
+  if (message.scope === 'group' || message.groupId) return message.groupId === 'all-staff' ? '__all_staff__' : '';
+  if (message.fromUserId === userId) return message.toUserId || '';
+  if (message.toUserId === userId) return message.fromUserId || '';
+  return '';
+}
+
 function messagesForUser(db, user) {
-  const userId = user?.id || '';
   return (db.messages || [])
-    .filter(message => {
-      const involvesCustomerCodex = message.groupId === CUSTOMER_CODEX_GROUP_ID
-        || message.fromUserId === CUSTOMER_CODEX_USER.id
-        || message.toUserId === CUSTOMER_CODEX_USER.id;
-      if (involvesCustomerCodex) return false;
-      return (message.scope === 'group' && message.groupId === 'all-staff')
-        || message.fromUserId === userId
-        || message.toUserId === userId;
-    })
-    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
-    .slice(-500);
+    .filter(message => internalMessageThreadId(message, user?.id))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+}
+
+function internalMessageUnread(message, userId) {
+  if (message.fromUserId === userId) return false;
+  if (message.scope === 'group') return !(message.readByUserIds || []).includes(userId);
+  return message.toUserId === userId && !message.readAt;
+}
+
+function internalMessageSnapshot(db, user) {
+  const visible = messagesForUser(db, user);
+  const historyThreads = new Set();
+  const selected = [];
+  // Keep a contiguous tail per thread, including the latest message and all unread messages.
+  const firstIncluded = new Map();
+  for (let index = visible.length - 1; index >= 0; index--) {
+    const message = visible[index];
+    const thread = internalMessageThreadId(message, user.id);
+    if (!firstIncluded.has(thread) || index >= visible.length - 500 || internalMessageUnread(message, user.id)) {
+      firstIncluded.set(thread, index);
+    }
+  }
+  for (let index = 0; index < visible.length; index++) {
+    const message = visible[index];
+    const thread = internalMessageThreadId(message, user.id);
+    if (index >= firstIncluded.get(thread)) selected.push(message);
+    else historyThreads.add(thread);
+  }
+  return { messages: selected, historyThreads: [...historyThreads], canDeleteInternalMessages: canDeleteInternalMessages(db, user) };
+}
+
+function internalMessagePage(db, user, threadId, before, query) {
+  let rows = messagesForUser(db, user).filter(message => internalMessageThreadId(message, user.id) === threadId);
+  if (before) {
+    const index = rows.findIndex(message => String(message.id) === before);
+    if (index < 0) return null;
+    rows = rows.slice(0, index);
+  }
+  if (query) {
+    const keyword = query.toLowerCase();
+    rows = rows.filter(message => [message.text, message.attachment?.name, message.aiTranslation?.text]
+      .some(value => String(value || '').toLowerCase().includes(keyword)));
+  }
+  const messages = rows.slice(-50);
+  const hasMore = rows.length > messages.length;
+  return { messages, hasMore, nextBefore: hasMore ? messages[0].id : '', canDeleteInternalMessages: canDeleteInternalMessages(db, user) };
 }
 
 function voiceCallsForUser(db, user) {
@@ -2492,41 +2540,7 @@ function aiBossTasksForUser(db, user) {
 }
 
 function unreadMessageCount(db, user) {
-  const userId = user?.id || '';
-  return messagesForUser(db, user).filter(message => {
-    if (message.fromUserId === userId) return false;
-    if (message.scope === 'group') return !(message.readByUserIds || []).includes(userId);
-    return message.toUserId === userId && !message.readAt;
-  }).length;
-}
-
-function expireInternalMessageVideos() {
-  const db = readDb();
-  const cutoff = Date.now() - INTERNAL_MESSAGE_VIDEO_RETENTION_MS;
-  const serializedDb = JSON.stringify(db);
-  let changed = false;
-  for (const message of db.messages || []) {
-    const attachment = message?.attachment;
-    if (attachment?.kind !== 'video' || attachment.expired || !attachment.url) continue;
-    const createdAt = Date.parse(message.createdAt || '');
-    if (!Number.isFinite(createdAt) || createdAt > cutoff) continue;
-    const url = String(attachment.url);
-    const referenceCount = serializedDb.split(url).length - 1;
-    if (url.includes('/customer-media/') && referenceCount <= 1) {
-      const fileName = path.basename(url.split('?')[0]);
-      try { fs.unlinkSync(path.join(CUSTOMER_MEDIA_DIR, fileName)); } catch {}
-    }
-    message.attachment = {
-      kind: 'video',
-      name: String(attachment.name || '站内视频'),
-      type: String(attachment.type || 'video/mp4'),
-      size: Number(attachment.size || 0),
-      expired: true,
-      expiredAt: new Date().toISOString()
-    };
-    changed = true;
-  }
-  if (changed) writeDb(db);
+  return messagesForUser(db, user).filter(message => internalMessageUnread(message, user.id)).length;
 }
 
 function cleanupStaleMediaUploadParts() {
@@ -3169,7 +3183,7 @@ function mobileSnapshot(db, user) {
     user: safeUser(user),
     users: db.users.filter(item => item.active !== false).map(safeUser),
     messageUsers: messageUsersFor(db, user),
-    messages: messagesForUser(db, user),
+    ...internalMessageSnapshot(db, user),
     messageAnalyses: messageAnalysesForUser(db, user),
     voiceCalls: voiceCallsForUser(db, user),
     unread: unreadMessageCount(db, user),
@@ -10211,7 +10225,6 @@ async function api(req, res) {
         integration: 'customer-codex', externalMessageId
       };
       db.messages.push(message);
-      db.messages = db.messages.slice(-5000);
       audit(db, CUSTOMER_CODEX_USER, 'customer-codex-reply', {
         collection: 'messages', recordId: message.id, recordLabel: CUSTOMER_CODEX_USER.name,
         detail: '客服 Codex 回复共享群聊'
@@ -13475,7 +13488,9 @@ async function api(req, res) {
       const stillUsed = [...(db.customerConversations || []), ...(db.prospects || [])].some(record =>
         (record.conversationMessages || []).some(row => String(row.attachment?.url || '').endsWith(`/customer-media/${fileName}`))
       );
-      if (!stillUsed && /^[a-f0-9]{12,32}\.[a-z0-9]{1,8}$/i.test(fileName)) {
+      const internalReference = (db.messages || []).some(row =>
+        String(row.attachment?.url || '').split(/[?#]/)[0].endsWith(`/customer-media/${fileName}`));
+      if (!stillUsed && !internalReference && /^[a-f0-9]{12,32}\.[a-z0-9]{1,8}$/i.test(fileName)) {
         try { fs.unlinkSync(path.join(CUSTOMER_MEDIA_DIR, fileName)); } catch {}
       }
     }
@@ -14192,9 +14207,18 @@ async function api(req, res) {
 
   if (url.pathname === '/api/messages') {
     if (req.method === 'GET') {
+      const threadId = String(url.searchParams.get('threadId') || '').trim();
+      const before = String(url.searchParams.get('before') || '').trim();
+      const query = String(url.searchParams.get('q') || '').trim();
+      if (threadId) {
+        const page = internalMessagePage(db, user, threadId, before, query);
+        if (!page) return send(res, 400, { error: '历史消息定位已失效，请重新加载会话' });
+        return send(res, 200, page);
+      }
+      if (before || query) return send(res, 400, { error: '请先选择会话' });
       return send(res, 200, {
         users: messageUsersFor(db, user),
-        messages: messagesForUser(db, user),
+        ...internalMessageSnapshot(db, user),
         unread: unreadMessageCount(db, user)
       });
     }
@@ -14225,6 +14249,14 @@ async function api(req, res) {
       if (clientRequestId && (db.messages || []).some(item => item.fromUserId === user.id && item.clientRequestId === clientRequestId)) {
         return send(res, 200, sanitizeDbForUser(db, user));
       }
+      const replyToId = String(body.replyToId || '').trim();
+      if (replyToId) {
+        const quoted = (db.messages || []).find(item => item.id === replyToId);
+        const threadId = isGroup ? '__all_staff__' : recipient.id;
+        if (isCustomerCodexGroup || !quoted || internalMessageThreadId(quoted, user.id) !== threadId) {
+          return send(res, 400, { error: '引用的消息不存在或不属于当前会话' });
+        }
+      }
       let aiTranslation = null;
       if (text) {
         try {
@@ -14232,6 +14264,13 @@ async function api(req, res) {
         } catch (error) {
           console.warn(`Internal message AI translation failed; sending original text: ${String(error.message || error).slice(0, 220)}`);
         }
+      }
+      const currentDb = readDb();
+      if (clientRequestId && (currentDb.messages || []).some(item => item.fromUserId === user.id && item.clientRequestId === clientRequestId)) {
+        return send(res, 200, sanitizeDbForUser(currentDb, user));
+      }
+      if (replyToId && !currentDb.messages.some(item => item.id === replyToId)) {
+        return send(res, 400, { error: '引用的消息已删除' });
       }
       const createdAt = new Date().toISOString();
       const isSelfMessage = !isGroup && recipient.id === user.id;
@@ -14244,6 +14283,7 @@ async function api(req, res) {
         toUserId: isGroup ? '' : recipient.id,
         toName: isCustomerCodexGroup ? CUSTOMER_CODEX_USER.name : (isGroup ? '全体员工' : (recipient.name || recipient.email)),
         text,
+        ...(replyToId ? { replyToId } : {}),
         aiTranslation,
         attachment,
         clientRequestId,
@@ -14251,20 +14291,19 @@ async function api(req, res) {
         readAt: isSelfMessage ? createdAt : '',
         readByUserIds: isGroup ? [user.id] : []
       };
-      db.messages.push(message);
-      db.messages = db.messages.slice(-5000);
-      audit(db, user, 'send-message', {
+      currentDb.messages.push(message);
+      audit(currentDb, user, 'send-message', {
         collection: 'messages',
         recordId: message.id,
         recordLabel: `${message.fromName} -> ${message.toName}`,
         detail: `发送站内留言给 ${message.toName}`
       });
-      writeDb(db);
+      writeDb(currentDb);
       const recipientIds = isCustomerCodexGroup
-        ? (db.users || []).filter(item => item.active !== false && canAccess(item, 'customerCodexChat')).map(item => item.id)
+        ? (currentDb.users || []).filter(item => item.active !== false && canAccess(item, 'customerCodexChat')).map(item => item.id)
         : undefined;
       notifyDataChanged('send-message', message.id, recipientIds);
-      return send(res, 200, sanitizeDbForUser(db, user));
+      return send(res, 200, sanitizeDbForUser(currentDb, user));
     }
   }
 
@@ -14533,16 +14572,14 @@ async function api(req, res) {
   }
 
   if (req.method === 'DELETE' && url.pathname.startsWith('/api/messages/')) {
+    if (!canDeleteInternalMessages(db, user)) return send(res, 403, { error: '只有老板账号可以删除站内留言' });
     const messageId = path.basename(decodeURIComponent(url.pathname.replace('/api/messages/', '')));
     const message = (db.messages || []).find(item => item.id === messageId);
     // DELETE is intentionally idempotent. A delayed retry or another open tab
     // may repeat a successful deletion; return the current state instead of an
     // alarming "message not found" error.
     if (!message) return send(res, 200, sanitizeDbForUser(db, user));
-    const involved = message.scope === 'group'
-      ? message.fromUserId === user.id || user.role === 'owner'
-      : message.fromUserId === user.id || message.toUserId === user.id;
-    if (!involved) return send(res, 403, { error: '不能删除不属于你的留言' });
+    if (!internalMessageThreadId(message, user.id)) return send(res, 403, { error: '不能删除其他员工之间的私聊' });
     db.messages = (db.messages || []).filter(item => item.id !== messageId);
     audit(db, user, 'delete-message', {
       collection: 'messages',
@@ -16331,7 +16368,6 @@ applyLosAngelesChineseServiceShopImport();
 applyLasVegasFieldSalesProspectImport();
 applyRegionalFieldSalesProspectImports();
 applyMexicoCityStorefrontPhotos();
-expireInternalMessageVideos();
 cleanupStaleMediaUploadParts();
 let privateChatModule;
 function getPrivateChat() {
@@ -16414,7 +16450,6 @@ const mainHttpServer = http.createServer((req, res) => {
   startCustomerAiAutoReplyWorker();
   startCustomerNurtureWorker();
   recruitingService.startReminderWorker();
-  setInterval(expireInternalMessageVideos, 6 * 60 * 60 * 1000);
   setInterval(cleanupStaleMediaUploadParts, 6 * 60 * 60 * 1000);
 });
 

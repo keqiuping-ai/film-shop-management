@@ -108,9 +108,11 @@ let activeMessageUserId = '';
 let messageThreadResizeObserver = null;
 let messageThreadLatestTimers = [];
 let internalMessageRefreshPromise = null;
+let internalHistory = null;
 let messageTimeZoneTimer = null;
 let sidebarTimeZoneTimer = null;
-let internalMessagePendingImage = null;
+const internalAttachmentDrafts = new Map();
+const internalReplyDrafts = new Map();
 let internalMessageDragDepth = 0;
 // Attachments upload without holding the message window open. Queue entries
 // stay separate from the server snapshot so realtime refreshes cannot make an
@@ -1065,6 +1067,14 @@ async function logout() {
   state = null;
   user = null;
   activeMessageUserId = '';
+  for (const drafts of internalAttachmentDrafts.values()) drafts.forEach(draft => URL.revokeObjectURL(draft.previewUrl));
+  internalAttachmentDrafts.clear();
+  internalReplyDrafts.clear();
+  internalHistory = null;
+  deletedInternalMessageIds.clear();
+  for (const queued of internalMessageUploadQueue.values()) URL.revokeObjectURL(queued.localUrl);
+  internalMessageUploadQueue.clear();
+  internalMessageSendQueue.clear();
   stopAutoSync();
   stopRealtimeSync();
   stopPersonalReminderChecks();
@@ -1240,14 +1250,14 @@ async function sync(options = {}) {
     startPersistentAlertChecks();
     startAiBossReminderLoop();
     if (sameMessageContext && !internalMessageInputActive()) {
-      renderMessageModal(undefined, { forceLatest: receivedNewVisibleMessageDuringSync });
+      renderMessageModal(undefined, { forceLatest: receivedNewVisibleMessageDuringSync && internalThreadNearBottom });
       const refreshedInternalInput = document.getElementById('messageText');
       if (refreshedInternalInput) refreshedInternalInput.value = liveInternalMessageDraft;
       if (refreshedInternalInput && (liveInternalMessageHadFocus || internalMessageHadFocus)) refreshedInternalInput.focus();
       setTimeout(() => {
         const refreshedThread = document.getElementById('messageThread');
         if (!refreshedThread) return;
-        if (receivedNewVisibleMessageDuringSync || internalThreadNearBottom) refreshedThread.scrollTop = refreshedThread.scrollHeight;
+        if (internalThreadNearBottom) refreshedThread.scrollTop = refreshedThread.scrollHeight;
         else restoreMessageThreadScrollAnchor(refreshedThread, internalThreadScrollAnchor, internalThreadScrollTop);
       }, 0);
       markMessagesRead(activeMessageUserId);
@@ -2057,7 +2067,6 @@ function openMessages(selectedUserId = '') {
   const firstUnread = unreadMessages()[0];
   const rememberedMessageUserId = rememberedInternalMessageThread(users);
   const nextMessageUserId = selectedUserId || activeMessageUserId || rememberedMessageUserId || (firstUnread?.scope === 'group' ? GROUP_CHAT_ID : firstUnread?.fromUserId) || GROUP_CHAT_ID;
-  if (activeMessageUserId && nextMessageUserId !== activeMessageUserId) clearInternalMessagePendingImage();
   activeMessageUserId = nextMessageUserId;
   resolveActiveMessageThread(users);
   rememberInternalMessageThread(activeMessageUserId);
@@ -2158,11 +2167,13 @@ async function refreshInternalMessages() {
       if (incomingMessages && !(visibleMessagesBeforeRefresh.length && !visibleMessagesAfterRefresh.length)) {
         state.messages = incomingMessages;
       }
+      state.canDeleteInternalMessages = result.canDeleteInternalMessages === true;
+      state.historyThreads = result.historyThreads || [];
       if (Array.isArray(result.users) && (result.users.length || !(state.messageUsers || []).length)) {
         state.messageUsers = result.users;
       }
       if (document.getElementById('modal')?.classList.contains('message-modal-open') && !internalMessageInputActive()) {
-        renderMessageModal(undefined, { forceLatest: receivedNewVisibleMessage });
+        renderMessageModal(undefined, { forceLatest: receivedNewVisibleMessage && document.getElementById("messageThread")?.dataset.followLatest === "true" });
       }
       updateMessageBadge();
     } catch (error) {
@@ -2226,6 +2237,8 @@ function internalMessageInputActive() {
   const input = document.getElementById('messageText');
   return internalMessageComposing
     || Boolean(input && document.activeElement === input)
+    || Boolean(document.activeElement?.matches?.('.message-contact-search, .message-history-search'))
+    || Boolean(internalHistory?.query || internalHistory?.loading)
     || messageVoiceStarting
     || Boolean(messageRecorder);
 }
@@ -2293,6 +2306,11 @@ function renderMessageModal(title = (lang === 'zh' ? '站内留言' : 'Messages'
   const users = messageUsers();
   resolveActiveMessageThread(users);
   const previousThread = document.getElementById('messageThread');
+  if (!previousThread || internalHistory?.threadId !== activeMessageUserId || internalHistory?.userId !== user?.id) {
+    internalHistory = { threadId: activeMessageUserId, userId: user?.id, rows: [], query: '', nextBefore: null };
+  }
+  const contactSearch = document.querySelector('.message-contact-search')?.value || '';
+  const peopleScroll = document.querySelector('.message-people')?.scrollTop || 0;
   const previousInput = document.getElementById('messageText');
   if (previousInput && previousThread?.dataset.conversationId) {
     saveInternalMessageDraft(previousInput.value, previousThread.dataset.conversationId);
@@ -2303,12 +2321,18 @@ function renderMessageModal(title = (lang === 'zh' ? '站内留言' : 'Messages'
   const previousDistanceFromBottom = sameConversation
     ? previousThread.scrollHeight - previousThread.clientHeight - previousThread.scrollTop
     : 0;
-  const shouldFollowLatest = Boolean(options.forceLatest || !sameConversation || previousDistanceFromBottom < 100);
+  const shouldFollowLatest = Boolean(options.forceLatest || !sameConversation || (!options.loadingOlder && previousDistanceFromBottom < 100));
   clearMessageThreadLatestTimers();
   messageThreadResizeObserver?.disconnect();
   messageThreadResizeObserver = null;
   document.getElementById('modalTitle').textContent = title;
   document.getElementById('modalBody').innerHTML = messageModalHtml(users);
+  const contactInput = document.querySelector('.message-contact-search');
+  if (contactInput) {
+    contactInput.value = contactSearch;
+    filterInternalContacts(contactSearch);
+    document.querySelector('.message-people').scrollTop = peopleScroll;
+  }
   const restoredInput = document.getElementById('messageText');
   if (restoredInput) restoredInput.value = internalMessageDraft(activeMessageUserId);
   document.getElementById('modalSave').textContent = lang === 'zh' ? '关闭' : 'Close';
@@ -2351,8 +2375,69 @@ function renderMessageModal(title = (lang === 'zh' ? '站内留言' : 'Messages'
   });
 }
 
+function toggleInternalTranslations(button) {
+  const hidden = button.closest('.message-chat').classList.toggle('hide-translations');
+  button.textContent = hidden ? (lang === 'zh' ? '显示译文' : 'Show translations') : (lang === 'zh' ? '隐藏译文' : 'Hide translations');
+  try { localStorage.setItem(internalMessageDraftStorageKey() + '.hideTranslations', String(hidden)); } catch {}
+}
+
+function filterInternalContacts(value) {
+  const query = value.trim().toLowerCase();
+  document.querySelectorAll('[data-contact-search]').forEach(button => {
+    button.hidden = !button.dataset.contactSearch.includes(query);
+  });
+}
+
+function internalVisibleMessages() {
+  const current = conversationMessages(activeMessageUserId);
+  if (!internalHistory || internalHistory.threadId !== activeMessageUserId) return current;
+  const ids = new Set(current.map(message => message.id));
+  const older = internalHistory.rows.filter(message => !deletedInternalMessageIds.has(message.id));
+  return internalHistory.query ? older : [...older.filter(message => !ids.has(message.id)), ...current];
+}
+
+function jumpToLatestInternalMessage() {
+  if (!internalHistory) return;
+  if (internalHistory.query) {
+    internalHistory = { ...internalHistory, query: '', rows: [], nextBefore: null, loading: false };
+  }
+  renderMessageModal(undefined, { forceLatest: true });
+}
+
+async function loadInternalHistory(search) {
+  const history = internalHistory;
+  const input = document.querySelector('.message-history-search');
+  if (!history || !input) return;
+  const query = search ? input.value.trim() : history.query;
+  if (search && !query) return jumpToLatestInternalMessage();
+  if (history.loading) return;
+  const inputValue = input.value;
+  const params = new URLSearchParams({ threadId: history.threadId, q: query });
+  const before = history.nextBefore || internalVisibleMessages().find(message => !message.pending)?.id;
+  if (!search && before) params.set('before', before);
+  history.loading = true;
+  try {
+    const result = await api('/api/messages?' + params);
+    if (internalHistory !== history || user?.id !== history.userId || !input.isConnected) return;
+    if (input.value !== inputValue) return;
+    history.rows = search ? result.messages : [...result.messages, ...history.rows];
+    history.query = query;
+    history.nextBefore = result.hasMore ? result.nextBefore : '';
+    renderMessageModal(undefined, { forceLatest: search, loadingOlder: !search });
+  } catch (error) {
+    if (internalHistory === history) alert(error.message);
+  } finally {
+    history.loading = false;
+  }
+}
+
 function messageModalHtml(users) {
-  const thread = conversationMessages(activeMessageUserId);
+  const history = internalHistory;
+  const thread = internalVisibleMessages();
+  const threadIndex = new Map(thread.map(message => [message.id, message]));
+  const more = history.nextBefore || (!history.query && history.nextBefore === null && state.historyThreads?.includes(activeMessageUserId));
+  let hideTranslations = false;
+  try { hideTranslations = localStorage.getItem(internalMessageDraftStorageKey() + '.hideTranslations') === 'true'; } catch {}
   const isGroup = activeMessageUserId === GROUP_CHAT_ID;
   const activeUser = isGroup ? null : users.find(item => item.id === activeMessageUserId);
   const historicalMessage = !isGroup && !activeUser ? thread.find(message => message.fromUserId === activeMessageUserId || message.toUserId === activeMessageUserId) : null;
@@ -2360,37 +2445,48 @@ function messageModalHtml(users) {
   const activeName = isGroup
     ? (lang === 'zh' ? '全体员工群聊' : 'All Staff Group')
     : (activeUser ? messageUserDisplayName(activeUser) : (historicalName || (lang === 'zh' ? '历史联系人' : 'Previous contact')));
-  const groupUnread = unreadCountFromUser(GROUP_CHAT_ID);
-  const mentionedMe = currentUserHasUnreadMention();
+  const group = { id: GROUP_CHAT_ID, name: lang === 'zh' ? '全体员工群聊' : 'All Staff Group' };
+  const contacts = [group, ...users].map(item => ({ item, latest: conversationMessages(item.id).at(-1) }))
+    .sort((a, b) => String(b.latest?.createdAt || '').localeCompare(String(a.latest?.createdAt || '')));
   return `<div class="message-layout">
     <div class="message-people">
       ${user?.role === 'owner' || user?.permissions?.websiteMessagesReceive === true ? '<button class="message-person" onclick="WebsiteStaff.open()">🌐 <span>网站客户留言 / Website messages</span><strong data-website-count></strong></button>' : ''}
-      <button class="message-person message-group-person ${activeMessageUserId === GROUP_CHAT_ID ? 'active' : ''}" onclick="selectMessageUser('${GROUP_CHAT_ID}')">
-        <span class="message-person-identity"><span class="message-group-avatar">群</span><span>${lang === 'zh' ? '全体员工群聊' : 'All Staff Group'}</span></span>
-        ${mentionedMe ? `<strong class="message-mention-me">${lang === 'zh' ? '@我' : '@me'}</strong>` : (groupUnread ? `<strong>${groupUnread > 99 ? '99+' : groupUnread}</strong>` : '')}
-      </button>
-      ${users.length ? `<div class="message-people-label">${lang === 'zh' ? '联系人与群聊' : 'Contacts and groups'}</div>` : ''}
-      ${users.map(item => {
+      <input type="search" class="message-contact-search" placeholder="${lang === 'zh' ? '搜索联系人或最近消息' : 'Search contacts or recent messages'}" oninput="filterInternalContacts(this.value)">
+      ${contacts.map(({item, latest}) => {
+        const isStaffGroup = item.id === GROUP_CHAT_ID;
         const unread = unreadCountFromUser(item.id);
-        const mentioned = unreadMentionForUser(item);
-        return `<button class="message-person ${item.id === activeMessageUserId ? 'active' : ''}" onclick="selectMessageUser('${item.id}')">
-          <span class="message-person-identity"><span class="message-avatar-with-badge">${userAvatarHtml(item, 'small')}${mentioned ? '<i class="message-at-badge">@</i>' : ''}</span><span>${escapeHtml(messageUserDisplayName(item))}</span></span>
+        const mentioned = isStaffGroup ? currentUserHasUnreadMention() : unreadMentionForUser(item);
+        const preview = latest?.text || latest?.attachment?.name || '';
+        const time = latest?.createdAt ? new Date(latest.createdAt).toLocaleString([], {month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'}) : '';
+        const avatar = isStaffGroup ? '<span class="message-group-avatar">群</span>' : userAvatarHtml(item, 'small');
+        return `<button class="message-person ${isStaffGroup ? 'message-group-person' : ''} ${item.id === activeMessageUserId ? 'active' : ''}" data-contact-search="${escapeHtml([item.name, item.email, preview].join(' ').toLowerCase())}" onclick="selectMessageUser('${item.id}')">
+          <span class="message-person-identity"><span class="message-avatar-with-badge">${avatar}${mentioned ? '<i class="message-at-badge">@</i>' : ''}</span>
+          <span class="message-person-detail"><span>${escapeHtml(messageUserDisplayName(item))}</span><small>${escapeHtml(preview)} ${escapeHtml(time)}</small></span></span>
           ${unread ? `<strong>${unread > 99 ? '99+' : unread}</strong>` : ''}
         </button>`;
       }).join('')}
     </div>
-    <div class="message-chat">
-      <div class="message-chat-head"><span>${escapeHtml(activeName)}</span></div>
+    <div class="message-chat ${hideTranslations ? 'hide-translations' : ''}">
+      <div class="message-chat-head"><span>${escapeHtml(activeName)}</span>
+        <div class="message-history-actions">
+          <input type="search" class="message-history-search" placeholder="${lang === 'zh' ? '搜索本会话' : 'Search this chat'}" value="${escapeHtml(history.query)}" onkeydown="if(event.key === 'Enter' && !event.isComposing) loadInternalHistory(true)" oninput="if(!this.value && internalHistory.query) loadInternalHistory(true)">
+          <button class="btn" onclick="loadInternalHistory(true)">${lang === 'zh' ? '搜索' : 'Search'}</button>
+          <button class="btn" onclick="toggleInternalTranslations(this)">${hideTranslations ? (lang === 'zh' ? '显示译文' : 'Show translations') : (lang === 'zh' ? '隐藏译文' : 'Hide translations')}</button>
+          <button class="btn message-jump-latest" onclick="jumpToLatestInternalMessage()">${lang === 'zh' ? '最新消息' : 'Latest'}</button>
+        </div>
+      </div>
       <div class="message-thread" id="messageThread">
-        ${thread.length ? thread.map(messageBubbleHtml).join('') : `<div class="note">${lang === 'zh' ? '还没有留言。' : 'No messages yet.'}</div>`}
+        ${more ? `<button class="btn message-history-load" onclick="loadInternalHistory(false)">${lang === 'zh' ? '加载更早消息' : 'Load older messages'}</button>` : ''}
+        ${thread.length ? thread.map(message => messageBubbleHtml(message, threadIndex)).join('') : `<div class="note">${history.query ? (lang === 'zh' ? '没有匹配的消息' : 'No matches') : (lang === 'zh' ? '还没有留言。' : 'No messages yet.')}</div>`}
         <div class="message-thread-latest" id="messageThreadLatest" aria-hidden="true"></div>
       </div>
-      <div class="message-compose"
+    <div class="message-compose"
         ondragenter="handleInternalMessageDragEnter(event)"
         ondragover="handleInternalMessageDragOver(event)"
         ondragleave="handleInternalMessageDragLeave(event)"
         ondrop="handleInternalMessageDrop(event)">
-        <div class="message-image-drop-hint" aria-hidden="true">${lang === 'zh' ? '松开鼠标，把照片放进聊天' : 'Drop the image into this chat'}</div>
+        <div class="message-image-drop-hint" aria-hidden="true">${lang === 'zh' ? '松开鼠标，添加图片或文件' : 'Drop images or files here'}</div>
+        ${window.QuadMessageActions?.composeHtml?.(activeMessageUserId) || ''}
         <div class="message-tools">
           <button class="btn" onclick="document.getElementById('messageImageInput').click()">${lang === 'zh' ? '图片' : 'Image'}</button>
           <button class="btn" onclick="document.getElementById('messageVideoInput').click()">${lang === 'zh' ? '视频' : 'Video'}</button>
@@ -2400,17 +2496,18 @@ function messageModalHtml(users) {
             oncontextmenu="event.preventDefault()">${lang === 'zh' ? '点击录音（最长60秒）' : 'Tap to record (60 sec max)'}</button>
           <button class="btn message-ai-button" type="button" onclick="openInternalMessageAnalysis()">✨ ${lang === 'zh' ? 'AI 分析' : 'AI analysis'}</button>
           ${isGroup || messageUserCanCall(activeUser) ? `<button class="btn quad-call-tool-button" type="button" onclick="QuadCalls.enableNotifications(); ${isGroup ? 'QuadCalls.startGroup()' : `QuadCalls.startDirect('${activeUser?.id || ''}')`}">📞 ${lang === 'zh' ? '语音通话' : 'Voice call'}</button>` : ''}
-          <input class="hidden" id="messageImageInput" type="file" accept="image/*" onchange="sendMessageFile(this.files[0], 'image'); this.value='';" />
-          <input class="hidden" id="messageVideoInput" type="file" accept="video/*" onchange="sendMessageFile(this.files[0], 'video'); this.value='';" />
-          <input class="hidden" id="messageFileInput" type="file" onchange="sendMessageFile(this.files[0], 'file'); this.value='';" />
+          <input class="hidden" id="messageImageInput" type="file" accept="image/*" multiple onchange="stageInternalFiles(this.files, 'image'); this.value='';" />
+          <input class="hidden" id="messageVideoInput" type="file" accept="video/*" multiple onchange="stageInternalFiles(this.files, 'video'); this.value='';" />
+          <input class="hidden" id="messageFileInput" type="file" multiple onchange="stageInternalFiles(this.files, 'file'); this.value='';" />
         </div>
         <div id="internalMessagePendingImage">${internalMessagePendingImageHtml()}</div>
         <textarea id="messageText" lang="zh-CN" autocomplete="off" autocorrect="on" spellcheck="true"
           oninput="saveInternalMessageDraft(this.value)"
           oncompositionstart="internalMessageComposing=true"
           oncompositionend="internalMessageComposing=false; saveInternalMessageDraft(this.value)"
+          onkeydown="handleInternalMessageKey(event)"
           onpaste="handleInternalMessagePaste(event)"
-          placeholder="${lang === 'zh' ? '输入留言内容，可粘贴或拖入照片...' : 'Type a message, paste or drag in an image...'}"></textarea>
+          placeholder="${lang === 'zh' ? '输入留言，可粘贴图片或拖入文件…' : 'Type a message, paste or drag in an image...'}"></textarea>
         <button class="btn primary" onclick="sendInternalMessage()">${lang === 'zh' ? '发送' : 'Send'}</button>
       </div>
     </div>
@@ -2466,13 +2563,86 @@ async function createTaskFromMessageAnalysis(id) {
   } catch (error) { renderInternalMessageAnalysis(currentMessageAnalysis()); alert(error.message || error); }
 }
 
+function handleInternalMessageKey(event) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || internalMessageComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!event.repeat) void sendInternalMessage();
+}
+
+function internalQuoteText(message) {
+  if (!message) return lang === 'zh' ? '原消息不可用' : 'Original message unavailable';
+  const summary = message.text || message.attachment?.name || '';
+  return escapeHtml(`${message.fromName || ''} · ${summary.slice(0, 100)}`);
+}
+
+function selectInternalQuote(button) {
+  const id = button.closest('.message-row')?.dataset.messageId;
+  if (!id) return;
+  const quoted = internalVisibleMessages().find(row => row.id === id);
+  if (!quoted) return;
+  internalReplyDrafts.set(activeMessageUserId, {id, preview: internalQuoteText(quoted)});
+  jumpToLatestInternalMessage();
+  document.getElementById('messageText')?.focus();
+}
+
+function clearInternalQuote() {
+  internalReplyDrafts.delete(activeMessageUserId);
+  document.querySelector('.message-quote-draft')?.remove();
+}
+
+function forwardInternalMessage(button) {
+  const id = button.closest('.message-row')?.dataset.messageId;
+  const message = internalVisibleMessages().find(row => row.id === id);
+  if (!message || message.attachment?.expired) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'message-forward';
+  const options = messageUsers().map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(messageUserDisplayName(item))}</option>`);
+  dialog.innerHTML = `<form method="dialog">
+    <strong>${lang === 'zh' ? '转发给' : 'Forward to'}</strong>
+    <p>${internalQuoteText(message)}</p>
+    <select required><option value="">${lang === 'zh' ? '选择联系人' : 'Choose a contact'}</option>
+      ${options.join('')}<option value="${GROUP_CHAT_ID}">${lang === 'zh' ? '全体员工群聊' : 'All staff'}</option>
+    </select>
+    <button type="button" class="btn" onclick="this.closest('dialog').close()">${lang === 'zh' ? '取消' : 'Cancel'}</button>
+    <button type="submit" class="btn primary">${lang === 'zh' ? '确认转发' : 'Forward'}</button>
+  </form>`;
+  dialog.onclose = () => dialog.remove();
+  dialog.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    const recipientId = dialog.querySelector('select').value;
+    if (!recipientId || !internalVisibleMessages().some(row => row.id === id)) return;
+    dialog.close();
+    void postInternalMessage({text:message.text, attachment:message.attachment, recipientId});
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+window.QuadMessageActions = {
+  bubbleHtml(message, threadIndex) {
+    const quoted = message.replyToId && threadIndex?.get(message.replyToId);
+    return `<div class="message-actions">
+      <button type="button" onclick="selectInternalQuote(this)">${lang === 'zh' ? '引用' : 'Reply'}</button>
+      ${message.attachment?.expired ? '' : `<button type="button" onclick="forwardInternalMessage(this)">${lang === 'zh' ? '转发' : 'Forward'}</button>`}
+    </div>${message.replyToId ? `<div class="message-quote">${internalQuoteText(quoted)}</div>` : ''}`;
+  },
+  composeHtml(threadId) {
+    const draft = internalReplyDrafts.get(threadId);
+    if (!draft) return '';
+    return `<div class="message-quote-draft">${draft.preview}
+      <button type="button" onclick="clearInternalQuote()" aria-label="${lang === 'zh' ? '取消引用' : 'Cancel reply'}">×</button></div>`;
+  }
+};
+
 function internalMessagePendingImageHtml() {
-  if (!internalMessagePendingImage?.previewUrl) return '';
-  return `<div class="message-pasted-image-preview">
-    <img src="${escapeHtml(internalMessagePendingImage.previewUrl)}" alt="${escapeHtml(internalMessagePendingImage.file?.name || 'pasted image')}" />
-    <div><strong>${lang === 'zh' ? '待发送照片' : 'Image ready to send'}</strong><small>${escapeHtml(internalMessagePendingImage.file?.name || '')}</small></div>
-    <button type="button" class="message-pasted-image-remove" onclick="clearInternalMessagePendingImage()" title="${lang === 'zh' ? '移除照片' : 'Remove image'}">×</button>
-  </div>`;
+  return (internalAttachmentDrafts.get(activeMessageUserId) || []).map(({file, kind, previewUrl}, index) => `
+    <div class="message-pasted-image-preview">
+      ${kind === 'image' ? `<img src="${escapeHtml(previewUrl)}" alt="" />` : '<span aria-hidden="true">📎</span>'}
+      <div><strong title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</strong>
+        <small>${(file.size / 1048576).toFixed(2)} MB</small></div>
+      <button type="button" class="message-pasted-image-remove" onclick="removeInternalAttachment(${index})"
+        aria-label="${lang === 'zh' ? '移除附件' : 'Remove attachment'}">×</button>
+    </div>`).join('');
 }
 
 function refreshInternalMessagePendingImage() {
@@ -2480,52 +2650,39 @@ function refreshInternalMessagePendingImage() {
   if (container) container.innerHTML = internalMessagePendingImageHtml();
 }
 
-function clearInternalMessagePendingImage() {
-  if (internalMessagePendingImage?.previewUrl) URL.revokeObjectURL(internalMessagePendingImage.previewUrl);
-  internalMessagePendingImage = null;
+function removeInternalAttachment(index) {
+  const drafts = internalAttachmentDrafts.get(activeMessageUserId);
+  if (!drafts?.[index]) return;
+  URL.revokeObjectURL(drafts.splice(index, 1)[0].previewUrl);
+  if (!drafts.length) internalAttachmentDrafts.delete(activeMessageUserId);
   refreshInternalMessagePendingImage();
 }
 
-async function handleInternalMessagePaste(event) {
-  const imageItem = Array.from(event.clipboardData?.items || [])
-    .find(item => item.kind === 'file' && String(item.type || '').startsWith('image/'));
-  if (!imageItem) return;
-  const pastedImage = imageItem.getAsFile();
-  if (!pastedImage) return;
+function handleInternalMessagePaste(event) {
+  const images = Array.from(event.clipboardData?.items || [])
+    .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+    .map(item => item.getAsFile()).filter(Boolean);
+  if (!images.length) return;
   event.preventDefault();
-  await stageInternalMessageImage(pastedImage, 'paste');
+  stageInternalFiles(images, 'image');
 }
 
-async function stageInternalMessageImage(sourceImage, source = 'drop') {
-  if (!sourceImage || !String(sourceImage.type || '').startsWith('image/')) {
-    alert(lang === 'zh' ? '这里只能拖入照片。' : 'Only image files can be dropped here.');
-    return;
-  }
-  if (sourceImage.size > MAX_CLOUD_IMAGE_BYTES) {
-    alert(lang === 'zh' ? '原图不能超过20MB。' : 'The image must be 20MB or smaller.');
-    return;
-  }
-  try {
-    const extension = String(sourceImage.type || '').split('/')[1]?.replace('jpeg', 'jpg') || 'png';
-    const fallbackName = `${source === 'paste' ? 'pasted' : 'dropped'}-image-${Date.now()}.${extension}`;
-    const namedImage = new File([sourceImage], sourceImage.name || fallbackName, {
-      type: sourceImage.type || 'image/png',
-      lastModified: Date.now()
-    });
-    const optimizedImage = await optimizeProspectImage(namedImage);
-    if (optimizedImage.size > MAX_CLOUD_IMAGE_BYTES) {
-      alert(lang === 'zh' ? '照片自动处理后仍超过20MB，请换一张照片。' : 'The processed image is still over 20MB.');
-      return;
+function stageInternalFiles(files, selectedKind) {
+  if (!activeMessageUserId) return;
+  const drafts = internalAttachmentDrafts.get(activeMessageUserId) || [];
+  const skipped = [];
+  for (const file of files) {
+    const kind = selectedKind || (file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'file');
+    const maxBytes = kind === 'video' ? MAX_CLOUD_VIDEO_BYTES : MAX_MESSAGE_ATTACHMENT_BYTES;
+    if (!file.size || file.size > maxBytes || (kind !== 'file' && !file.type.startsWith(kind + '/'))) {
+      skipped.push(file.name);
+      continue;
     }
-    if (internalMessagePendingImage?.previewUrl) URL.revokeObjectURL(internalMessagePendingImage.previewUrl);
-    internalMessagePendingImage = {
-      file: optimizedImage,
-      previewUrl: URL.createObjectURL(optimizedImage)
-    };
-    refreshInternalMessagePendingImage();
-  } catch (err) {
-    alert(err.message || (lang === 'zh' ? '无法读取这张照片。' : 'Could not read this image.'));
+    drafts.push({file, kind, previewUrl: URL.createObjectURL(file)});
   }
+  if (drafts.length) internalAttachmentDrafts.set(activeMessageUserId, drafts);
+  refreshInternalMessagePendingImage();
+  if (skipped.length) alert((lang === 'zh' ? '未添加以下附件，请检查格式和大小（文件、图片限20MB，视频限200MB）：' : 'Check file size and format: ') + skipped.join(', '));
 }
 
 function internalMessageDragHasFiles(event) {
@@ -2561,8 +2718,7 @@ async function handleInternalMessageDrop(event) {
   event.preventDefault();
   internalMessageDragDepth = 0;
   setInternalMessageDropActive(false);
-  const image = Array.from(event.dataTransfer?.files || []).find(file => String(file.type || '').startsWith('image/'));
-  await stageInternalMessageImage(image, 'drop');
+  stageInternalFiles(event.dataTransfer?.files || []);
 }
 
 window.getQuadCallContext = () => ({ user, state });
@@ -2596,7 +2752,7 @@ function conversationMessages(otherUserId) {
   )).sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 }
 
-function messageBubbleHtml(message) {
+function messageBubbleHtml(message, threadIndex) {
   const mine = message.fromUserId === user?.id;
   const sender = (state.messageUsers || state.users || []).find(item => item.id === message.fromUserId) || { name: message.fromName || '' };
   const time = message.createdAt ? new Date(message.createdAt).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
@@ -2606,13 +2762,16 @@ function messageBubbleHtml(message) {
   const translationLabel = message.aiTranslation?.targetLanguage === 'en'
     ? (lang === 'zh' ? 'AI 英文' : 'AI English')
     : (lang === 'zh' ? 'AI 中文' : 'AI Chinese');
-  const readStatus = mine
-    ? ` · <span class="message-read-status ${(message.scope === 'group' ? (message.readByUserIds || []).length > 1 : message.readAt) ? 'read' : 'unread'}">${(message.scope === 'group' ? (message.readByUserIds || []).length > 1 : message.readAt) ? (lang === 'zh' ? '已读' : 'Read') : (lang === 'zh' ? '未读' : 'Unread')}</span>`
-    : '';
+  const reads = new Set((message.readByUserIds || []).filter(id => id !== message.fromUserId)).size;
+  const readLabel = message.scope === 'group'
+    ? (lang === 'zh' ? `已读 ${reads} 人` : `Read by ${reads}`)
+    : (message.readAt ? (lang === 'zh' ? '已读' : 'Read') : (lang === 'zh' ? '未读' : 'Unread'));
+  const readStatus = mine ? ` · <span class="message-read-status ${(message.scope === 'group' ? reads : message.readAt) ? 'read' : 'unread'}">${readLabel}</span>` : '';
   return `<div class="message-row ${mine ? 'mine' : 'theirs'}" data-message-id="${escapeHtml(message.id || '')}">
     <div class="message-row-avatar">${userAvatarHtml(sender, 'small')}</div>
     <div class="message-bubble ${mine ? 'mine' : 'theirs'} ${attachmentOnly ? 'attachment-only' : ''}">
-      ${message.pending ? (message.failed ? `<button class="message-retry" type="button" onclick="${message.queueType === 'text' ? 'retryInternalMessageSend' : 'retryInternalMessageUpload'}('${message.id}')">${lang === 'zh' ? '重试' : 'Retry'}</button>` : '') : `<button class="message-delete" type="button" title="${lang === 'zh' ? '删除/撤销' : 'Delete'}" onclick="deleteMessage('${message.id}')">×</button>`}
+      ${message.pending ? (message.failed ? `<button class="message-retry" type="button" onclick="${message.queueType === 'text' ? 'retryInternalMessageSend' : 'retryInternalMessageUpload'}('${message.id}')">${lang === 'zh' ? '重试' : 'Retry'}</button>` : '') : state.canDeleteInternalMessages === true ? `<button class="message-delete" type="button" title="${lang === 'zh' ? '为所有人删除' : 'Delete for everyone'}" onclick="deleteMessage('${message.id}')">×</button>` : ''}
+      ${message.pending ? '' : window.QuadMessageActions?.bubbleHtml?.(message, threadIndex) || ''}
       <div class="message-sender-name">${escapeHtml(mine ? (user?.name || (lang === 'zh' ? '我' : 'Me')) : (message.fromName || ''))}</div>
       ${message.text ? `<div class="message-text">${escapeHtml(message.text || '')}</div>` : ''}
       ${aiTranslation ? `<div class="message-ai-translation" lang="${translationLanguage}"><span>${translationLabel}</span>${escapeHtml(aiTranslation)}</div>` : ''}
@@ -2623,12 +2782,12 @@ function messageBubbleHtml(message) {
 }
 
 function messageAttachmentHtml(attachment) {
-  if (attachment?.expired) return `<div class="message-file">🕒 ${lang === 'zh' ? '视频已按5天保留规则自动过期' : 'Video expired after the 5-day retention period'}</div>`;
+  if (attachment?.expired) return `<div class="message-file">🕒 ${lang === 'zh' ? '此视频已按旧规则过期' : 'Video expired after the 5-day retention period'}</div>`;
   const source = attachment?.url || attachment?.dataUrl || '';
   if (!source) return '';
   const name = escapeHtml(attachment.name || 'attachment');
   if (attachment.kind === 'image') {
-    return `<img class="message-image" src="${escapeHtml(source)}" alt="${name}" title="${lang === 'zh' ? '双击查看大图' : 'Double-click to view'}" ondblclick="openImagePreview(this.src, this.alt)" />`;
+    return `<img class="message-image" src="${escapeHtml(source)}" alt="${name}" title="${lang === 'zh' ? '点击查看大图' : 'Click to view'}" onclick="openImagePreview(this.src, this.alt)" />`;
   }
   if (attachment.kind === 'video') {
     return `<video class="message-video" src="${escapeHtml(source)}" controls playsinline preload="metadata"></video>`;
@@ -2669,7 +2828,8 @@ function resetMessageAudioButton(audio) {
 }
 
 async function deleteMessage(messageId) {
-  const ok = confirm(lang === 'zh' ? '确定删除/撤销这条留言吗？删除后双方都会看不到。' : 'Delete this message? It will disappear for both sides.');
+  if (state?.canDeleteInternalMessages !== true) return;
+  const ok = confirm(lang === 'zh' ? '确定删除这条留言吗？删除后所有会话参与者都将看不到这条消息。' : 'Delete this message for everyone in this conversation?');
   if (!ok) return;
   const previousMessages = Array.isArray(state?.messages) ? state.messages : [];
   deletedInternalMessageIds.add(String(messageId));
@@ -2702,7 +2862,6 @@ async function selectMessageUser(id) {
   if (id !== activeMessageUserId) {
     const currentInput = document.getElementById('messageText');
     if (currentInput) saveInternalMessageDraft(currentInput.value, activeMessageUserId);
-    clearInternalMessagePendingImage();
   }
   uiNavigationRevision += 1;
   activeMessageUserId = id;
@@ -2782,46 +2941,51 @@ async function markMessagesRead(fromUserId, options = {}) {
 async function sendInternalMessage() {
   const input = document.getElementById('messageText');
   const text = String(input?.value || '').trim();
-  const pendingImage = internalMessagePendingImage;
-  if (!activeMessageUserId || (!text && !pendingImage?.file)) return;
+  const recipientId = activeMessageUserId;
+  const drafts = internalAttachmentDrafts.get(recipientId) || [];
+  if (!recipientId || (!text && !drafts.length)) return;
+  if (text.length > 2000) return alert(lang === 'zh' ? '留言最多 2000 字，请分段发送。' : 'Please split messages longer than 2000 characters.');
   input.value = '';
-  saveInternalMessageDraft('', activeMessageUserId);
-  if (!pendingImage?.file) {
-    await postInternalMessage({ text });
-    return;
-  }
-  const file = pendingImage.file;
-  const previewUrl = pendingImage.previewUrl;
-  internalMessagePendingImage = null;
+  saveInternalMessageDraft('', recipientId);
+  if (internalHistory?.query) jumpToLatestInternalMessage();
+  const replyToId = internalReplyDrafts.get(recipientId)?.id;
+  clearInternalQuote();
+  if (!drafts.length) return postInternalMessage({text, replyToId});
+  internalAttachmentDrafts.delete(recipientId);
   refreshInternalMessagePendingImage();
-  queueInternalMessageUpload({ file, kind: 'image', text, previewUrl, recipientId: activeMessageUserId });
+  const pending = drafts.map((draft, index) => queueInternalMessageUpload({
+    ...draft, text: index === 0 ? text : '', replyToId: index === 0 ? replyToId : undefined, recipientId
+  }));
+  renderMessageModal(undefined, {forceLatest:true});
+  for (const id of pending) await runInternalMessageUpload(id);
 }
 
-function queueInternalMessageUpload({ file, kind, text = '', previewUrl = '', recipientId }) {
+function queueInternalMessageUpload({ file, kind, text = '', previewUrl = '', recipientId, replyToId }) {
   if (!file || !recipientId) return;
   const isGroup = recipientId === GROUP_CHAT_ID || recipientId === CUSTOMER_CODEX_ID;
   const groupId = recipientId === CUSTOMER_CODEX_ID ? CUSTOMER_CODEX_GROUP_ID : 'all-staff';
   const pendingId = `upload-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const localUrl = previewUrl || URL.createObjectURL(file);
   internalMessageUploadQueue.set(pendingId, {
-    id: pendingId, clientRequestId: pendingId, queueType: 'upload', pending: true, failed: false, file, kind, localUrl,
+    id: pendingId, clientRequestId: pendingId, queueType: 'upload', pending: true, failed: false, file, kind, localUrl, replyToId,
     scope: isGroup ? 'group' : 'direct', groupId: isGroup ? groupId : '',
     fromUserId: user?.id, fromName: user?.name || user?.email || '',
     toUserId: isGroup ? '' : recipientId, text: String(text || '').trim(),
     attachment: { kind, name: file.name || kind, type: file.type || 'application/octet-stream', size: file.size, url: localUrl },
     createdAt: new Date().toISOString(), readAt: '', readByUserIds: isGroup ? [user?.id] : []
   });
-  renderMessageModal(undefined, { forceLatest:true });
-  void runInternalMessageUpload(pendingId);
+  return pendingId;
 }
 
 async function runInternalMessageUpload(pendingId) {
   const queued = internalMessageUploadQueue.get(pendingId);
-  if (!queued || !queued.file) return;
+  if (!queued || !queued.file || queued.uploading) return;
+  queued.uploading = true;
   queued.failed = false;
   if (activeMessageUserId && document.getElementById('messageThread')) renderMessageModal();
   try {
-    const uploaded = await uploadCloudMedia('/api/message-media/upload', queued.file);
+    const file = queued.kind === 'image' ? await optimizeProspectImage(queued.file) : queued.file;
+    const uploaded = await uploadCloudMedia('/api/message-media/upload', file);
     const attachment = {
       kind: queued.kind, name: uploaded.name || queued.file.name || queued.kind,
       type: uploaded.type || queued.file.type || 'application/octet-stream',
@@ -2830,9 +2994,10 @@ async function runInternalMessageUpload(pendingId) {
     const result = await api('/api/messages', {
       method: 'POST',
       body: JSON.stringify(queued.scope === 'group'
-        ? { groupId: queued.groupId, text: queued.text, attachment, clientRequestId: pendingId }
-        : { toUserId: queued.toUserId, text: queued.text, attachment, clientRequestId: pendingId })
+        ? { groupId: queued.groupId, text: queued.text, attachment, replyToId: queued.replyToId, clientRequestId: pendingId }
+        : { toUserId: queued.toUserId, text: queued.text, attachment, replyToId: queued.replyToId, clientRequestId: pendingId })
     });
+    if (internalMessageUploadQueue.get(pendingId) !== queued) return;
     if (queued.localUrl) URL.revokeObjectURL(queued.localUrl);
     internalMessageUploadQueue.delete(pendingId);
     state = applyInternalMessageTombstones(result);
@@ -2840,6 +3005,7 @@ async function runInternalMessageUpload(pendingId) {
     if (document.getElementById('messageThread') && !internalMessageInputActive()) renderMessageModal();
     updateMessageBadge();
   } catch (err) {
+    queued.uploading = false;
     queued.failed = true;
     queued.error = String(err?.message || err || '');
     if (document.getElementById('messageThread')) renderMessageModal();
@@ -2854,9 +3020,8 @@ function retryInternalMessageUpload(pendingId) {
   void runInternalMessageUpload(pendingId);
 }
 
-async function postInternalMessage({ text = '', attachment = null }) {
-  if (!activeMessageUserId || (!String(text || '').trim() && !attachment)) return false;
-  const recipientId = activeMessageUserId;
+async function postInternalMessage({ text = '', attachment = null, recipientId = activeMessageUserId, replyToId }) {
+  if (!recipientId || (!String(text || '').trim() && !attachment)) return false;
   const isGroup = recipientId === GROUP_CHAT_ID || recipientId === CUSTOMER_CODEX_ID;
   const groupId = recipientId === CUSTOMER_CODEX_ID ? CUSTOMER_CODEX_GROUP_ID : 'all-staff';
   const pendingId = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -2871,13 +3036,13 @@ async function postInternalMessage({ text = '', attachment = null }) {
     fromName: user?.name || user?.email || '',
     toUserId: isGroup ? '' : recipientId,
     text: String(text || '').trim(),
-    attachment,
+    attachment, replyToId,
     createdAt: new Date().toISOString(),
     readAt: '',
     readByUserIds: isGroup ? [user?.id] : []
   };
   internalMessageSendQueue.set(pendingId, pendingMessage);
-  renderMessageModal(undefined, { forceLatest:true });
+  renderMessageModal(undefined, {forceLatest: recipientId === activeMessageUserId});
   return runInternalMessageSend(pendingId);
 }
 
@@ -2886,24 +3051,28 @@ async function runInternalMessageSend(pendingId) {
   if (!pendingMessage) return false;
   pendingMessage.failed = false;
   pendingMessage.error = '';
-  if (document.getElementById('messageThread')) renderMessageModal(undefined, { forceLatest:true });
+  const target = pendingMessage.scope === 'group'
+    ? (pendingMessage.groupId === CUSTOMER_CODEX_GROUP_ID ? CUSTOMER_CODEX_ID : GROUP_CHAT_ID)
+    : pendingMessage.toUserId;
+  if (document.getElementById('messageThread')) renderMessageModal(undefined, { forceLatest: activeMessageUserId === target });
   try {
     const result = await api('/api/messages', {
       method: 'POST',
       body: JSON.stringify(pendingMessage.scope === 'group'
-        ? { groupId: pendingMessage.groupId, text: pendingMessage.text, attachment: pendingMessage.attachment, clientRequestId: pendingId }
-        : { toUserId: pendingMessage.toUserId, text: pendingMessage.text, attachment: pendingMessage.attachment, clientRequestId: pendingId })
+        ? { groupId: pendingMessage.groupId, text: pendingMessage.text, attachment: pendingMessage.attachment, replyToId: pendingMessage.replyToId, clientRequestId: pendingId }
+        : { toUserId: pendingMessage.toUserId, text: pendingMessage.text, attachment: pendingMessage.attachment, replyToId: pendingMessage.replyToId, clientRequestId: pendingId })
     });
+    if (internalMessageSendQueue.get(pendingId) !== pendingMessage) return false;
     state = applyInternalMessageTombstones(result);
     internalMessageSendQueue.delete(pendingId);
     broadcastDataChange();
-    if (!internalMessageInputActive()) renderMessageModal(undefined, { forceLatest:true });
+    if (!internalMessageInputActive()) renderMessageModal(undefined, { forceLatest: activeMessageUserId === target });
     updateMessageBadge();
     return true;
   } catch (err) {
     pendingMessage.failed = true;
     pendingMessage.error = String(err?.message || err || '');
-    if (document.getElementById('messageThread')) renderMessageModal(undefined, { forceLatest:true });
+    if (document.getElementById('messageThread')) renderMessageModal(undefined, { forceLatest: activeMessageUserId === target });
     return false;
   }
 }
@@ -2914,33 +3083,6 @@ function retryInternalMessageSend(pendingId) {
   queued.failed = false;
   renderMessageModal(undefined, { forceLatest:true });
   void runInternalMessageSend(pendingId);
-}
-
-async function sendMessageFile(file, kind) {
-  if (!file || !activeMessageUserId) return;
-  if (kind === 'image' && !String(file.type || '').startsWith('image/')) {
-    alert(lang === 'zh' ? '请选择图片文件。' : 'Please choose an image file.');
-    return;
-  }
-  if (kind === 'image') {
-    if (file.size > MAX_CLOUD_IMAGE_BYTES) {
-      alert(lang === 'zh' ? '原图不能超过 20MB。' : 'The original image must be 20MB or smaller.');
-      return;
-    }
-    file = await optimizeProspectImage(file);
-  }
-  if (kind === 'video' && !String(file.type || '').startsWith('video/')) {
-    alert(lang === 'zh' ? '请选择视频文件。' : 'Please choose a video file.');
-    return;
-  }
-  const maxBytes = kind === 'video' ? MAX_CLOUD_VIDEO_BYTES : kind === 'image' ? MAX_CLOUD_IMAGE_BYTES : MAX_MESSAGE_ATTACHMENT_BYTES;
-  if (file.size > maxBytes) {
-    alert(lang === 'zh'
-      ? (kind === 'image' ? '照片自动处理后仍超过20MB，请换一张照片。' : kind === 'video' ? '站内视频不能超过200MB，且最长30秒；上传后保留5天。' : '附件不能超过20MB。')
-      : (kind === 'image' ? 'The processed image is still over 20MB.' : kind === 'video' ? 'Internal videos must be 200MB or smaller and no longer than 30 seconds; they are retained for 5 days.' : 'Attachments must be 20MB or smaller.'));
-    return;
-  }
-  queueInternalMessageUpload({ file, kind, recipientId: activeMessageUserId });
 }
 
 async function toggleVoiceMessageRecording(event) {
@@ -13676,6 +13818,7 @@ function showActionFeedback(message, type = 'success') {
 }
 
 function closeModal() {
+  internalHistory = null;
   uiNavigationRevision += 1;
   stopMessageTimeZones();
   closeReplyTemplateVideoPreview();

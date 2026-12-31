@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quad-global-management-mexico-city-v1';
+const CACHE_NAME = 'quad-global-management-chat-v2';
 const ASSETS = [
     '/mobile.html',
     '/offline.html',

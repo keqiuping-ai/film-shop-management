@@ -1837,19 +1837,19 @@ body.modal-lock .prospect-workspace { pointer-events: none; }
 }
 .message-modal-open .dialog footer { display: none; }
 .message-modal-open .dialog header h3 { font-size: 18px; }
-.message-modal-open .dialog header { min-height:72px; }
+.message-modal-open .dialog header { min-height:48px; }
 .message-time-zones {
   flex:1;
   display:flex;
   align-items:center;
   justify-content:center;
-  gap:clamp(18px,6vw,90px);
+  gap:12px;
   padding:0 18px;
 }
 .message-time-zones[hidden] { display:none!important; }
 .message-time-zones div {
-  min-width:170px;
-  padding:7px 16px;
+  min-width:0;
+  padding:4px 10px;
   border:1px solid #d8e4e8;
   border-radius:12px;
   background:#f5fafb;
@@ -1876,7 +1876,7 @@ body.modal-lock .prospect-workspace { pointer-events: none; }
 
 .message-layout {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: clamp(244px, 23vw, 320px) minmax(0, 1fr);
   gap: 12px;
   height: 100%;
   min-height: 0;
@@ -1914,7 +1914,7 @@ body.modal-lock .prospect-workspace { pointer-events: none; }
 }
 .message-person-identity > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-group-avatar { width: 32px; height: 32px; flex: 0 0 32px; display: grid; place-items: center; border-radius: 8px; background: #0f6f86; color: #fff; font-size: 13px; font-weight: 800; }
-.message-person.active { background: white; font-weight: 700; }
+.message-person.active { background: #d9eeec; font-weight: 700; }
 .message-group-person {
   background: #eef8fa;
   color: var(--primary);
@@ -1960,7 +1960,7 @@ body.modal-lock .prospect-workspace { pointer-events: none; }
 .message-thread {
   overflow: auto;
   padding: 12px;
-  background: #f8fafc;
+  background: #f1f3f4;
   min-height: 0;
   overscroll-behavior: contain;
 }
@@ -1977,7 +1977,7 @@ body.modal-lock .prospect-workspace { pointer-events: none; }
 .message-bubble {
   position: relative;
   width: fit-content;
-  max-width: 42%;
+  max-width: min(68%, 720px);
   margin: 0;
   padding: 9px 32px 8px 12px;
   border-radius: 8px;
@@ -2043,8 +2043,8 @@ body.modal-lock .prospect-workspace { pointer-events: none; }
   font-weight: 800;
 }
 .message-bubble.mine {
-  background: #e6f4f7;
-  border-color: #b9dfe8;
+  background: #dcf5ce;
+  border-color: #c1e6b1;
 }
 .message-sender-name { margin: 0 20px 4px 0; color: var(--muted); font-size: 11px; font-weight: 700; }
 .message-bubble small {
@@ -2106,6 +2106,11 @@ body.modal-lock .prospect-workspace { pointer-events: none; }
 }
 #internalMessagePendingImage {
   grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 6px;
+  max-height: 22vh;
+  overflow-y: auto;
 }
 .message-pasted-image-preview {
   display: grid;
@@ -2787,4 +2792,54 @@ body.image-preview-active { overflow: hidden; }
 @media(max-width:760px) {
   .prospect-external-reply { grid-template-columns:minmax(0,1fr); }
   .external-reply-actions { max-width:none; }
+}
+
+body:has(.message-modal-open) #websiteStaffLaunch { display: none; }
+.message-person[hidden] { display: none; }
+.message-contact-search { width: calc(100% - 16px); margin: 8px; }
+.message-person-detail { min-width: 0; flex: 1; }
+.message-person-detail > span, .message-person-detail > small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.message-person-detail small { color: #52616b; font-weight: 400; margin-top: 4px; }
+.message-chat-head, .message-history-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.message-chat-head { justify-content: space-between; }
+.message-history-search { width: 168px; max-width: 100%; }
+.message-history-actions .btn, .message-history-load { min-height: 32px; padding: 4px 9px; font-size: 13px; }
+.message-history-load { display: block; margin: 0 auto 12px; }
+.message-chat.hide-translations .message-ai-translation { display: none; }
+.message-image { cursor: zoom-in; }
+.message-file { overflow-wrap: anywhere; }
+.message-compose { max-height: 46vh; overflow-y: auto; }
+.message-actions { display: flex; gap: 8px; float: right; margin-left: 12px; }
+.message-actions button, .message-quote-draft button {
+  background: transparent;
+  border: none;
+  color: #34606b;
+  font-size: 12px;
+  padding: 2px;
+  cursor: pointer;
+}
+.message-actions button:hover { text-decoration: underline; }
+.message-quote, .message-quote-draft {
+  clear: both;
+  padding: 6px 9px;
+  background: #edf1f3;
+  color: #465763;
+  border-left: 3px solid #82a4ad;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.message-quote-draft { grid-column: 1/-1; display: flex; justify-content: space-between; }
+.message-forward { width: min(420px, 92vw); padding: 24px; border: 1px solid var(--line); border-radius: 14px; }
+.message-forward::backdrop { background: #162b3555; }
+.message-forward p { overflow-wrap: anywhere; }
+.message-forward select { display: block; width: 100%; margin: 14px 0; }
+@media (max-width: 720px) {
+  .message-history-actions { gap: 4px; }
+  .message-history-search { width: 130px; }
+  .message-person-detail small { font-size: 12px; }
 }

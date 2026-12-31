@@ -61,7 +61,7 @@ async function run() {
   assert.match(appSource, /visibleMessagesBeforeRefresh\.length && !visibleMessagesAfterRefresh\.length/, 'Transient empty refreshes must preserve a visible thread');
   assert.match(appSource, /receivedNewVisibleMessage[\s\S]*forceLatest: receivedNewVisibleMessage/, 'A newly received message must move the open thread to the latest message');
   assert.match(appSource, /ondrop="handleInternalMessageDrop\(event\)"/, 'Desktop chat must accept dropped images');
-  assert.match(appSource, /async function stageInternalMessageImage/, 'Pasted and dropped images must share the same validated staging path');
+  assert.match(appSource, /function stageInternalFiles/, 'Pasted and dropped images must share the same validated staging path');
   assert.match(stylesSource, /message-compose\.message-image-drag-active \.message-image-drop-hint/, 'Dragging an image must show a visible drop target');
   assert.match(appSource, /visibleMessagesBeforeRead\.length && !visibleMessagesAfterRead\.length/, 'A transient empty read response must preserve a visible thread');
   assert.match(appSource, /internalMessageDraftStorageKey/, 'Each conversation must retain its own local text draft');
@@ -69,8 +69,8 @@ async function run() {
   assert.match(appSource, /const deletedInternalMessageIds = new Set\(\)/, 'Deleted messages must retain a local tombstone against stale refresh responses');
   assert.match(appSource, /applyInternalMessageTombstones/, 'Every message snapshot must remove locally deleted ids');
   assert.match(serverSource, /DELETE is intentionally idempotent/, 'Repeated deletes must return current state without a false not-found error');
-  assert(indexSource.includes('/app.js?v=186'), 'Desktop app asset marker must match the current release');
-  assert(indexSource.includes('/styles.css?v=122'), 'Desktop stylesheet marker must match the current release');
+  assert(indexSource.includes('/app.js?v=198-chat'), 'Desktop app asset marker must match the current release');
+  assert(indexSource.includes('/styles.css?v=127-chat'), 'Desktop stylesheet marker must match the current release');
   assert.match(mobileSource, /const mobileMessageSendQueue = new Map\(\)/, 'Mobile text sends must survive bootstrap replacement');
   assert.match(mobileSource, /mobileMessageSendQueue\.set\(pendingId/, 'Mobile text must render optimistically');
   assert.match(mobileSource, /正在发送…/, 'Mobile pending text must show sending status');
@@ -78,8 +78,8 @@ async function run() {
   assert.match(mobileSource, /const sentState = await api\('\/api\/messages'/, 'Mobile attachment sends must render the durable POST response instead of replacing it with another bootstrap request');
   assert.match(mobileSource, /showMobileVoiceFeedback\(queued\.kind === 'image' \? t\('imageSent'\)/, 'Mobile image sends must show a visible success confirmation');
   assert.match(mobileSource, /file input's change event counts as active editing[\s\S]*lastUserInputAt = 0;[\s\S]*render\(\{ preserveActiveInput: false \}\)/, 'Selecting a file must not suppress the optimistic or confirmed image render');
-  assert(mobileHtml.includes('/mobile.js?v=91-website-owner'), 'Mobile app asset marker must match the current release');
-  assert(serviceWorker.includes('quad-global-management-20261119'), 'Service worker cache must match the current release');
+  assert(mobileHtml.includes('/mobile.js?v=93-chat'), 'Mobile app asset marker must match the current release');
+  assert(serviceWorker.includes('quad-global-management-chat-v2'), 'Service worker cache must match the current release');
   assert.match(appSource, /function capturePageContinuityState\(\)/, 'Desktop refreshes must capture page and nested-scroll positions');
   assert.match(appSource, /function restorePageContinuityState\(snapshot\)/, 'Desktop refreshes must restore page and nested-scroll positions');
   assert.match(appSource, /const unchangedBackgroundRefresh = Boolean\(/, 'Unchanged background refreshes must not rebuild the current page');
@@ -99,7 +99,7 @@ async function run() {
   assert.match(realtimeSource, /document\.documentElement\.lang/, 'Call UI language must follow the app language');
   assert.match(realtimeSource, /translationSidecars\.get\(key\) === sidecar/, 'Stale translation sessions must not replace a newer session');
   assert.match(realtimeSource, /Choose the language you want to hear/, 'Translation mode must wait for an explicit language selection');
-  assert(indexSource.includes('/realtime-calls.js?v=35') && mobileHtml.includes('/realtime-calls.js?v=35'), 'Call client asset marker must be bumped');
+  assert(indexSource.includes('/realtime-calls.js?v=37') && mobileHtml.includes('/realtime-calls.js?v=37'), 'Call client asset marker must be bumped');
   assert(indexSource.includes('/realtime-calls.css?v=15') && mobileHtml.includes('/realtime-calls.css?v=15'), 'Call styles asset marker must be bumped');
   assert.match(realtimeSource, /webkitSpeechRecognition/, 'Local microphone captions must use browser speech recognition without opening a second OpenAI session');
   assert.match(realtimeSource, /SpeechRecognitionPhrase/, 'Supported browsers must receive automotive-film phrase hints');
