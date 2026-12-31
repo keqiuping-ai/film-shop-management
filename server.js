@@ -9813,6 +9813,37 @@ function convertPaidCustomOrder(db, previous, next, user) {
   return '';
 }
 
+function validateBalanceOrderGift(db, previous, next, user) {
+  const balance = previous.balancePayment;
+  if (next.portalCustomerId !== previous.portalCustomerId || next.branchId !== previous.branchId
+      || next.paid !== previous.paid || next.item !== previous.item || next.qty !== previous.qty
+      || next.unitPrice !== previous.unitPrice || next.customer !== previous.customer
+      || (previous.paymentStatus === 'partial' && next.status !== '待收款'))
+    return '该单已有补款记录，不能直接修改收款、商品或所属分店。';
+  next.paymentMethod = 'Stripe';
+  if (next.items.length === 1 && previous.items.length === 1) return '';
+  const gift = next.items[1];
+  if (next.items.length !== 2 || !gift || gift.qty !== 1 || gift.unitPrice !== 0 ||
+      gift.item !== 'G18' || previous.item !== 'TPU-QD110' || salesOrderTotal(next) !== balance.total)
+    return '补款订单只允许追加一卷零元 G18 赠品。';
+  if (previous.items.length === 2 && previous.items[1].item === gift.item &&
+      previous.items[1].qty === gift.qty && previous.items[1].unitPrice === gift.unitPrice) return '';
+  if (user.role !== 'owner' || previous.items.length !== 1 || previous.paymentStatus !== 'paid'
+      || previous.status !== '已付款待出库' || !['待出库','已付款待出库'].includes(next.status)
+      || !balance.settledSessionId || previous.refunded || previous.paid !== balance.total
+      || previous.checkoutTotal !== balance.total || previous.branchId !== balance.branch
+      || previous.portalCustomerId !== balance.customerId || previous.shippedAt
+      || db.movements.some(row => row.salesOrderId === previous.id && !row.reversedAt))
+    return '仅老板可在已付清且尚未出库的订单添加赠品。';
+  const stock = branchStockQty(db, gift.item, previous.branchId);
+  if (stock - activeInventoryReservationQty(db, gift.item, previous.branchId) < gift.qty)
+    return '赠品可用库存不足。';
+  next.status = previous.status;
+  db.inventoryReservations.push({ id:id(), orderId:previous.id, portalCustomerId:previous.portalCustomerId,
+    sku:gift.item, qty:gift.qty, branchId:previous.branchId, status:'paid', createdAt:new Date().toISOString() });
+  return '';
+}
+
 function balanceDue(order) {
   const balance = order.balancePayment;
   if (!balance || order.paymentStatus !== 'partial' || order.status !== '待收款'
@@ -10858,7 +10889,7 @@ async function api(req, res) {
       service: 'film-shop-cloud-app',
       customerIdentityRevision: '2026-10-06-v2',
       rfidStocktakeApiRevision: '2026-11-10-v3-red-dot-barcode',
-      balanceCheckoutRevision: 'stock-roll-v1',
+      balanceCheckoutRevision: 'stock-roll-v2-gift',
       shippedSalesOrderEditRevision: '2026-11-12-v1-owner-inventory-delta',
       deploymentRevision: process.env.RAILWAY_GIT_COMMIT_SHA || process.env.GIT_COMMIT_SHA || null,
       version: version.version,
@@ -15888,12 +15919,8 @@ async function api(req, res) {
       const error = validateSalesOrder(db, next);
       if (error) return send(res, 400, { error });
       if (previousOrder.balancePayment) {
-        if (next.portalCustomerId !== previousOrder.portalCustomerId || next.branchId !== previousOrder.branchId
-            || next.paid !== previousOrder.paid || next.item !== previousOrder.item || next.qty !== previousOrder.qty
-            || next.items.length !== 1 || next.unitPrice !== previousOrder.unitPrice
-            || (previousOrder.paymentStatus === 'partial' && next.status !== '待收款'))
-          return send(res,409,{error:'该单已有补款记录，不能直接修改收款、商品或所属分店。'});
-        next.paymentMethod = 'Stripe';
+        const giftError = validateBalanceOrderGift(db, previousOrder, next, user);
+        if (giftError) return send(res,409,{error:giftError});
       }
       if (previousOrder.portalSource && previousOrder.paymentStatus === 'paid' &&
           previousOrder.customPrintedFilm && isCustomPrintedFilmSku(next.item) && salesOrderTotal(next) !== Number(previousOrder.checkoutTotal))
