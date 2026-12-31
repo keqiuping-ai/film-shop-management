@@ -9775,19 +9775,119 @@ function customerCheckoutBaseUrl(req) {
   return String(process.env.PUBLIC_BASE_URL || requestPublicBaseUrl(req)).replace(/\/$/,'');
 }
 
+// A paid, customer-entered custom payment can be credited to a single
+// stock roll when the owner corrects the original sales order.
+function convertPaidCustomOrder(db, previous, next, user) {
+  if (!previous.portalSource || !previous.customPrintedFilm || isCustomPrintedFilmSku(next.item)) return '';
+  if (previous.paymentStatus !== 'paid' || !isCustomPrintedFilmSku(previous.item)) return '原单不是已结算的定制付款。';
+  const customer = db.portalCustomers.find(c => c.id === previous.portalCustomerId);
+  const product = db.products.find(p => p.sku === next.item);
+  const total = salesOrderTotal(next);
+  const paid = Number(previous.paid);
+  const branch = next.branchId;
+  if (user.role !== 'owner' || !customer || next.portalCustomerId !== customer.id
+      || previous.customerEnteredAmount !== true || previous.customWrapColor || previous.customProductionModel
+      || previous.status !== '已付款待设计确认' || previous.refunded || !previous.stripePaymentIntentId
+      || !previous.stripeCheckoutSessionId || previous.paymentEnvironment !== customerStripePaymentEnvironment()
+      || paid <= 0 || paid !== Number(previous.checkoutTotal) || paid !== Number(next.paid)
+      || !product || product.portalVisible === false || product.portalPurchasable === false
+      || product.unit !== 'roll' || next.items.length !== 1 || next.qty !== 1 || total <= paid
+      || !['las-vegas','los-angeles'].includes(branch) || next.status !== '待收款') {
+    return '请核实原单、已付金额、客户、分店和待收款状态。';
+  }
+  const offer = portalProductForCustomer(db, product, customer);
+  if (offer.price !== total || offer.stockByWarehouse[branch] < 1) return '客户价格或库存不匹配。';
+  if (!/^1\.52\s*[x×*]\s*18\s*m$/i.test(product.specification) || Number(previous.customPrintedFilmMeters) !== 18)
+    return '整卷规格与原单长度不匹配。';
+  next.balancePayment = {
+    originalSessionId: previous.stripeCheckoutSessionId, originalIntentId: previous.stripePaymentIntentId,
+    credited: paid, total, sku: product.sku, branch, customerId: customer.id,
+    originalDescription: previous.customPrintedFilmDescription
+  };
+  Object.assign(next, { checkoutTotal:total, subtotal:total, customPrintedFilm:false, customerEnteredAmount:false,
+    paymentStatus:'partial', paymentMethod:'Stripe', fulfillment:'delivery', warehouse:branch,
+    fulfillmentBranchIds:[branch], shipping:'Delivery details pending confirmation', checkoutUrl:'', checkoutExpiresAt:'' });
+  // Preserve the original settled transaction and reserve the physical roll until shipment.
+  db.inventoryReservations.push({ id:id(), orderId:next.id, portalCustomerId:customer.id, sku:product.sku,
+    branchId:branch, qty:1, status:'paid', createdAt:new Date().toISOString() });
+  return '';
+}
+
+function balanceDue(order) {
+  const balance = order.balancePayment;
+  if (!balance || order.paymentStatus !== 'partial' || order.status !== '待收款'
+      || order.portalCustomerId !== balance.customerId || order.branchId !== balance.branch
+      || order.item !== balance.sku || order.qty !== 1 || order.items.length !== 1
+      || order.checkoutTotal !== balance.total || salesOrderTotal(order) !== balance.total
+      || order.paid !== balance.credited || order.refunded || balance.settledSessionId) return 0;
+  return Math.round((balance.total - balance.credited) * 100);
+}
+
+async function createBalanceCheckout(req, order, customer, locale) {
+  const balance = order.balancePayment;
+  const cents = balanceDue(order);
+  if (cents <= 0 || order.paymentEnvironment !== customerStripePaymentEnvironment()) throw new Error('Balance unavailable');
+  const sessionKey = balance.sessionId || balance.originalSessionId;
+  const result = session => ({ orderId:order.id, checkoutUrl:session.url, total:cents/100, currency:'usd' });
+  if (balance.sessionId) {
+    const existing = await stripeGetRequest('checkout/sessions/' + encodeURIComponent(balance.sessionId));
+    if (existing.status === 'open' && existing.payment_status === 'unpaid' && existing.amount_total === cents && existing.url)
+      return result(existing);
+    if (existing.status !== 'expired' || existing.payment_status !== 'unpaid') throw new Error('Payment already processed');
+  }
+  const base = customerCheckoutBaseUrl(req);
+  const fields = {
+    mode:'payment', client_reference_id:order.id, 'metadata[orderId]':order.id,
+    'metadata[portalCustomerId]':customer.id, 'metadata[balancePayment]':'true',
+    'metadata[paymentEnvironment]':order.paymentEnvironment,
+    success_url:base+'/customer.html?checkout=success&session_id={CHECKOUT_SESSION_ID}',
+    cancel_url:base+'/customer.html?checkout=canceled', 'payment_method_types[0]':'card',
+    'line_items[0][price_data][currency]':'usd', 'line_items[0][price_data][unit_amount]':cents,
+    'line_items[0][price_data][product_data][name]':balance.sku+' · 18 m · Remaining balance',
+    'line_items[0][quantity]':1
+  };
+  applyCustomerStripeFields(fields, customer, locale);
+  const session = await createCustomerCheckoutSession(fields, customer, {
+    idempotencyKey:customerCheckoutIdempotencyKey(customer.id,order.id,'balance',sessionKey,cents)
+  });
+  if (!session.id || !session.url || session.amount_total !== cents || session.currency !== 'usd'
+      || session.livemode !== (order.paymentEnvironment === 'live')) throw new Error('Invalid checkout');
+  const currentDb = readDb();
+  const current = currentDb.salesOrders.find(row => row.id === order.id);
+  if (!current || balanceDue(current) !== cents || (current.balancePayment.sessionId || current.balancePayment.originalSessionId) !== sessionKey)
+    throw new Error('Order changed');
+  current.balancePayment.sessionId = session.id;
+  current.updatedAt = new Date().toISOString();
+  writeDb(currentDb);
+  return result(session);
+}
+
 function confirmCustomerCheckout(db, session, eventRecord) {
   const eventId = String(eventRecord?.id || '');
   const orderId = String(session.client_reference_id || session.metadata?.orderId || '').trim();
   const order = (db.salesOrders || []).find(row => row.id === orderId && row.portalSource);
   if (!order) return { ok:false, error:'order_not_found' };
+  const balance = order.balancePayment;
+  if (balance) {
+    if (session.id && (session.id === balance.originalSessionId || session.id === balance.settledSessionId))
+      return { ok:true, duplicate:true, order };
+    if (!balanceDue(order) || session.id !== balance.sessionId || !session.payment_intent
+        || session.payment_intent === balance.originalIntentId || session.metadata?.balancePayment !== 'true'
+        || session.metadata?.portalCustomerId !== order.portalCustomerId)
+      return { ok:false, error:'balance_session_mismatch', order };
+  }
   if (order.paymentStatus === 'paid') return { ok:true, duplicate:true, order };
   const eventEnvironment = eventRecord?.livemode === true ? 'live' : 'test';
   if (order.paymentEnvironment && order.paymentEnvironment !== eventEnvironment) return { ok:false, error:'payment_environment_mismatch', order };
-  const expectedCents = Math.round(Number(order.checkoutTotal || 0) * 100);
+  const expectedCents = balance ? balanceDue(order) : Math.round(Number(order.checkoutTotal || 0) * 100);
   if (session.payment_status !== 'paid' || String(session.currency || '').toLowerCase() !== 'usd' || Number(session.amount_total || 0) !== expectedCents) return { ok:false, error:'payment_not_settled_or_amount_mismatch', order };
   const paid = expectedCents / 100;
   const now = new Date().toISOString();
-  order.paid = paid;
+  if (balance) {
+    balance.settledSessionId = session.id;
+    balance.settledIntentId = session.payment_intent;
+  }
+  order.paid = balance ? balance.total : paid;
   order.paymentStatus = 'paid';
   order.paymentMethod = 'Stripe';
   order.status = order.customPrintedFilm && !order.customProductionModel ? '已付款待设计确认' : '已付款待出库';
@@ -10007,12 +10107,17 @@ async function api(req, res) {
       }
     } else if (event.type === 'charge.refunded') {
       const paymentIntentId = String(session.payment_intent || '').trim();
-      const order = (db.salesOrders || []).find(row => row.portalSource && row.stripePaymentIntentId === paymentIntentId);
+      const order = (db.salesOrders || []).find(row => row.portalSource && paymentIntentId && (row.stripePaymentIntentId === paymentIntentId || row.balancePayment?.originalIntentId === paymentIntentId));
       if (order) {
         const refunded = Math.max(0,Number(session.amount_refunded || 0)/100);
-        const previousRefunded = Math.max(0,Number(order.refunded || 0));
+        const balance = order.balancePayment;
+        const key = paymentIntentId === balance?.originalIntentId ? 'originalRefund' : 'balanceRefund';
+        const previousRefunded = Math.max(0,Number((balance ? balance[key] : order.refunded) || 0));
         const refundDelta = Math.max(0,Math.round((refunded-previousRefunded)*100)/100);
-        order.refunded=refunded; order.paid=Math.max(0,Math.round((Number(order.checkoutTotal||0)-refunded)*100)/100); order.paymentStatus=order.paid<=0?'refunded':'partially_refunded'; order.status=order.paid<=0?'已退款':'部分退款'; order.updatedAt=new Date().toISOString();
+        if (balance) balance[key] = Math.max(previousRefunded,refunded);
+        order.refunded = balance ? Number(balance.originalRefund || 0) + Number(balance.balanceRefund || 0) : refunded;
+        const collected = balance && !balance.settledSessionId ? balance.credited : Number(order.checkoutTotal || 0);
+        order.paid=Math.max(0,Math.round((collected-order.refunded)*100)/100); order.paymentStatus=order.paid<=0?'refunded':'partially_refunded'; order.status=order.paid<=0?'已退款':'部分退款'; order.updatedAt=new Date().toISOString();
         if (refundDelta) order.paymentTransactions=[...(order.paymentTransactions||[]),{ id:id(),date:dateInTimezone(db.settings?.timezone||'America/Los_Angeles',0),amount:-refundDelta,type:'refund',method:'Stripe',providerEventId:eventRecord.id,livemode:eventRecord.livemode,createdAt:order.updatedAt,createdBy:'Stripe webhook',createdByUserId:'stripe' }];
         if (order.paid<=0) releaseOrderInventoryReservations(db,order.id,'refunded');
       }
@@ -10020,7 +10125,7 @@ async function api(req, res) {
     } else if (event.type === 'checkout.session.expired' || event.type === 'checkout.session.async_payment_failed') {
       const orderId = String(session.client_reference_id || session.metadata?.orderId || '').trim();
       const order = (db.salesOrders || []).find(row => row.id === orderId && row.portalSource);
-      if (order && order.paymentStatus !== 'paid') { order.paymentStatus='expired'; order.status='付款已过期'; order.updatedAt=new Date().toISOString(); releaseOrderInventoryReservations(db,order.id,'expired'); }
+      if (order && !order.balancePayment && order.paymentStatus !== 'paid') { order.paymentStatus='expired'; order.status='付款已过期'; order.updatedAt=new Date().toISOString(); releaseOrderInventoryReservations(db,order.id,'expired'); }
       eventRecord.processed = Boolean(order); eventRecord.result = order ? 'expired' : 'order_not_found'; eventRecord.orderId = order?.id || '';
     } else eventRecord.result = 'ignored';
     writeDb(db); notifyDataChanged('stripe-customer-order',eventRecord.orderId || eventRecord.id);
@@ -10576,6 +10681,16 @@ async function api(req, res) {
       const orderId = decodeURIComponent(resumeCheckoutMatch[1]);
       const order = (db.salesOrders || []).find(row => row.id === orderId && row.portalCustomerId === customer.id);
       if (!order) return send(res,404,{ error:'找不到这张客户订单。' });
+      if (order.balancePayment) {
+        if (!balanceDue(order)) return send(res,409,{error:'No outstanding balance is available for checkout.'});
+        try {
+          const result = await createBalanceCheckout(req, order, customer, body.locale);
+          return send(res,201,result);
+        } catch (error) {
+          reportCustomerCheckoutFailure(error,{ orderId:order.id,customerId:customer.id });
+          return send(res,409,{error:'Unable to open balance checkout. Refresh your order or contact QUAD.'});
+        }
+      }
       if (String(order.paymentStatus || '').toLowerCase() === 'paid') return send(res,409,{ error:'这张订单已经付款。' });
       if (order.customPrintedFilm === true || String(order.item || '') === CUSTOM_PRINTED_FILM_SKU) {
         try {
@@ -10743,6 +10858,7 @@ async function api(req, res) {
       service: 'film-shop-cloud-app',
       customerIdentityRevision: '2026-10-06-v2',
       rfidStocktakeApiRevision: '2026-11-10-v3-red-dot-barcode',
+      balanceCheckoutRevision: 'stock-roll-v1',
       shippedSalesOrderEditRevision: '2026-11-12-v1-owner-inventory-delta',
       deploymentRevision: process.env.RAILWAY_GIT_COMMIT_SHA || process.env.GIT_COMMIT_SHA || null,
       version: version.version,
@@ -15747,6 +15863,12 @@ async function api(req, res) {
     if (collection === 'salesOrders') {
       const previousStatus = String(db[collection][idx].status || '').trim();
       const previousOrder = db[collection][idx];
+      for (const field of ['balancePayment','paymentStatus','checkoutTotal','subtotal','customPrintedFilm',
+        'customerEnteredAmount','stripePaymentIntentId','stripeCheckoutSessionId','paymentTransactions',
+        'paymentEnvironment','stripeLivemode','refunded','checkoutUrl','checkoutExpiresAt']) {
+        if (Object.hasOwn(previousOrder, field)) next[field] = previousOrder[field];
+        else delete next[field];
+      }
       next.orderNo = String(previousOrder.orderNo || salesOrderNumber(db, previousOrder));
       next.clientRequestId = String(previousOrder.clientRequestId || '').trim().slice(0, 160);
       next.portalCustomerId = String(next.portalCustomerId || '').trim().slice(0, 160);
@@ -15765,6 +15887,19 @@ async function api(req, res) {
       next.notes = String(next.notes || '').trim().slice(0, 3000);
       const error = validateSalesOrder(db, next);
       if (error) return send(res, 400, { error });
+      if (previousOrder.balancePayment) {
+        if (next.portalCustomerId !== previousOrder.portalCustomerId || next.branchId !== previousOrder.branchId
+            || next.paid !== previousOrder.paid || next.item !== previousOrder.item || next.qty !== previousOrder.qty
+            || next.items.length !== 1 || next.unitPrice !== previousOrder.unitPrice
+            || (previousOrder.paymentStatus === 'partial' && next.status !== '待收款'))
+          return send(res,409,{error:'该单已有补款记录，不能直接修改收款、商品或所属分店。'});
+        next.paymentMethod = 'Stripe';
+      }
+      if (previousOrder.portalSource && previousOrder.paymentStatus === 'paid' &&
+          previousOrder.customPrintedFilm && isCustomPrintedFilmSku(next.item) && salesOrderTotal(next) !== Number(previousOrder.checkoutTotal))
+        return send(res,409,{error:'已付款定制单不能直接修改付款金额。'});
+      const conversionError = convertPaidCustomOrder(db, previousOrder, next, user);
+      if (conversionError) return send(res,400,{error:conversionError});
       const nextStatus = String(next.status || '').trim();
       if (nextStatus === '已出库' && previousStatus !== '已出库' && !salesOrderHasCompleteShipment(db, previousOrder)) {
         return send(res, 400, { error: '不能手工把订单改成已出库。请从库存模块关联订单逐项出库，系统会自动更新状态。' });
