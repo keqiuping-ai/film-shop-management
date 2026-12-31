@@ -812,8 +812,12 @@
     if (!window.LivekitClient?.isBrowserSupported) {
       return zh() ? '通话组件未加载，请刷新页面后重试。' : 'Call component unavailable. Reload and try again.';
     }
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    if (!window.isSecureContext) {
       return zh() ? '当前页面无法访问麦克风，请用 HTTPS 打开 QUAD。' : 'Microphone unavailable. Open QUAD over HTTPS.';
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return zh() ? '当前浏览器未提供麦克风接口。请用 Chrome 打开 QUAD，或检查 Safari 的网站限制。'
+        : 'Microphone access is unavailable in this browser. Open QUAD in Chrome or review Safari website restrictions.';
     }
     if (!window.RTCPeerConnection || !window.LivekitClient.isBrowserSupported()) {
       return zh() ? '当前浏览器无法使用 WebRTC。请用 Chrome 打开 QUAD，或检查 Safari 的网站设置。'
